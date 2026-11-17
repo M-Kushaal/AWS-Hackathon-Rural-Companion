@@ -1,0 +1,7 @@
+{
+  "app": "node bin/app.mjs",
+  "context": {
+    "bedrockModelId": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+    "budgetUsd": 5
+  }
+}

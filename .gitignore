@@ -1,0 +1,18 @@
+# Earlier, unrelated project idea: kept on disk, not part of the submission.
+prev_idea/
+
+# Secrets and local data
+.env
+**/.env
+app/server/.cache/
+
+# Dependencies and build output
+node_modules/
+app/dist/
+infra/cdk.out/
+
+# Local logs and test output
+*.log
+app/review/walk/
+app/review/shots/
+app/review/mandi.json

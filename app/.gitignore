@@ -1,0 +1,8 @@
+node_modules
+dist
+.env
+review/walk/
+review/shots/
+review/mandi.json
+*.log
+server/.cache/
