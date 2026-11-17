@@ -30,12 +30,14 @@ falls back to the browser's Hindi voice for Marathi text.
    ```
 
    The Gemini key is optional (Marathi speech only).
-5. Bootstrap CDK once per account and region: `cd AWS/infra && npm install && npx cdk bootstrap`.
+5. From the repository root, bootstrap CDK once per account and region: `cd infra && npm ci && npx cdk bootstrap`.
 
 ## Each deploy
 
-```
-cd AWS/app   && npm install && npm run build
+Run from the repository root:
+
+```bash
+cd app      && npm ci && npm run build
 cd ../infra  && npx cdk deploy -c budgetEmail=you@example.com
 ```
 
@@ -55,4 +57,4 @@ aws lambda invoke --function-name <ApiFunctionName> --payload '{"refresh":"price
 - The API allows 20 AI requests per minute per client; a Budgets email arrives at 80% of $5 and when the month is
   forecast to go over.
 - `npx cdk destroy` removes everything, including the bucket and the table.
-- Local development is unchanged: `cd AWS/app && npm run dev`, with keys in `app/.env`.
+- Local development from the repository root: `cd app && npm run dev`, with keys in `app/.env` (see [the main README](../README.md)).

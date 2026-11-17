@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="480" viewBox="0 0 1280 480" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Rural AI Companion</title>
+  <desc id="desc">An illustrated sunrise over green fields. Local language. Practical answers. Built for everyday life in rural Maharashtra.</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1280" y2="480" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#102E29"/>
+      <stop offset="1" stop-color="#1D493C"/>
+    </linearGradient>
+    <linearGradient id="sun" x1="968" y1="95" x2="968" y2="307" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFE2A0"/>
+      <stop offset="1" stop-color="#EFAE60"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="1280" height="480" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path fill="url(#sky)" d="M0 0h1280v480H0z"/>
+    <circle cx="1004" cy="209" r="154" stroke="#C1D7A8" stroke-opacity=".08"/>
+    <circle cx="1004" cy="209" r="183" stroke="#C1D7A8" stroke-opacity=".05"/>
+    <circle cx="1004" cy="209" r="112" fill="url(#sun)"/>
+    <path d="M684 317c86-99 171-105 271-52s197 13 325-37v252H684V317Z" fill="#315D46"/>
+    <path d="M667 389c148-110 228-118 335-66 105 50 177 38 278 2v155H667v-91Z" fill="#47764F"/>
+    <path d="M713 480c93-107 229-132 567-75v75H713Z" fill="#7D9E5D"/>
+    <g stroke="#B8CD8F" stroke-opacity=".36" stroke-width="2">
+      <path d="M794 480c92-62 243-80 486-45"/>
+      <path d="M855 480c113-36 267-35 425-14"/>
+      <path d="M744 448c98-83 200-111 330-86"/>
+      <path d="M734 414c98-80 193-107 286-78"/>
+      <path d="M751 370c85-58 160-78 225-55"/>
+    </g>
+    <g transform="translate(1092 256)">
+      <path d="M0 0h54v41H0z" fill="#E6D7AD"/>
+      <path d="m-9 1 36-28L63 1H-9Z" fill="#B5784F"/>
+      <path d="M21 17h12v24H21z" fill="#31503B"/>
+      <path d="M6 12h8v9H6zM40 12h8v9h-8z" fill="#738460"/>
+    </g>
+    <path d="M1183 287v-57m0 36c-24 0-35-18-35-35 24 0 35 16 35 35Zm0-15c0-22 14-35 33-35 0 22-15 35-33 35Z" stroke="#AAC17C" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="m898 77 8-5 8 5m18-17 8-5 8 5" stroke="#B9C9A9" stroke-opacity=".6" stroke-width="2.5" stroke-linecap="round"/>
+    <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+      <g transform="translate(58 45)">
+        <rect width="34" height="34" rx="10" fill="#C5D8AE"/>
+        <path d="M17 26V15m0 3c-6 0-9-4-9-8 6 0 9 4 9 8Zm0-3c0-5 3-8 8-8 0 5-3 8-8 8Z" stroke="#16392E" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <text x="105" y="67" font-size="12" font-weight="600" letter-spacing="2.2" fill="#BED0BC">CAMPUS TO CLOUD · AWS HACKATHON</text>
+      <text x="55" y="176" font-size="76" font-weight="700" letter-spacing="-3" fill="#F5F2DF">Rural AI</text>
+      <text x="55" y="257" font-size="76" font-weight="700" letter-spacing="-3" fill="#F5F2DF">Companion<tspan fill="#EDBF76">.</tspan></text>
+      <text x="59" y="310" font-size="23" fill="#C9D9C2">Local language. Practical answers.</text>
+      <text x="59" y="343" font-size="18" fill="#A2BAA4">For everyday life in rural Maharashtra.</text>
+      <path d="M59 383h542" stroke="#83A38C" stroke-opacity=".3"/>
+      <text x="59" y="419" font-size="12" font-weight="600" letter-spacing="2" fill="#D0DDC5">ASK</text>
+      <circle cx="112" cy="415" r="2" fill="#D7AD6C"/>
+      <text x="131" y="419" font-size="12" font-weight="600" letter-spacing="2" fill="#D0DDC5">GROW</text>
+      <circle cx="204" cy="415" r="2" fill="#D7AD6C"/>
+      <text x="223" y="419" font-size="12" font-weight="600" letter-spacing="2" fill="#D0DDC5">CONNECT</text>
+    </g>
+  </g>
+</svg>
