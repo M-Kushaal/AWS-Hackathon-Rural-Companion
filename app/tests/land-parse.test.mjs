@@ -1,4 +1,4 @@
-// Checks for src/lib/landParse.js. Usage (from app/): node review/land-parse.test.mjs
+// Checks for src/lib/landParse.js. Usage (from app/): node tests/land-parse.test.mjs
 import { normSurvey, words, overlap, parseArea } from '../src/lib/landParse.js';
 
 let failed = 0;

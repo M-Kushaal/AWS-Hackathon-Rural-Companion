@@ -1,4 +1,4 @@
-// Parsing for land record fields. Pure functions, tested by review/land-parse.test.mjs.
+// Parsing for land record fields. Pure functions, tested by tests/land-parse.test.mjs.
 
 const DEV_DIGITS = '०१२३४५६७८९';
 export const toAsciiDigits = (s) => String(s ?? '').replace(/[०-९]/g, (d) => String(DEV_DIGITS.indexOf(d)));

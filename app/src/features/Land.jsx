@@ -22,7 +22,7 @@ const fmtDay = (iso, opts = { day: 'numeric', month: 'short', year: 'numeric' },
 const failText = (t, err) => (err.kind === 'network' ? t('common.netFail') : err.kind === 'limit' ? t('common.limit') : err.message);
 
 // ---------- Land records ----------
-// Deterministic checks on the extracted fields; parsing is in lib/landParse.js (tested in review/land-parse.test.mjs).
+// Deterministic checks on the extracted fields; parsing is in lib/landParse.js (tested in tests/land-parse.test.mjs).
 // The model only reads the text; it never decides matches. A field with missing information never counts as a pass.
 // status: match | different | partial | missing | unclear
 function checkFields(a, b, t) {

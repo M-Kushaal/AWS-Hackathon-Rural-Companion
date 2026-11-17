@@ -1,18 +1,68 @@
-# Earlier, unrelated project idea: kept on disk, not part of the submission.
+# Internal planning, AI tooling, and unrelated work
 prev_idea/
+anti-slop/
+.anti-slop/
+anti_slop/
+anti-slop*.md
+[Pp][Ll][Aa][Nn].md
+[Pp][Ll][Aa][Nn][Ss].md
+[Pp][Ll][Aa][Nn][._ -]*.md
+*[._ -][Pp][Ll][Aa][Nn].md
+*[._ -][Pp][Ll][Aa][Nn][Ss].md
+.agents/
+.agent/
+.codex/
+.claude/
+.cursor/
+AGENTS.md
+CLAUDE.md
+/Campus_to_Cloud_Hackathon*.pdf
+/app/review/
 
-# Secrets and local data
+# Secrets and local configuration (safe templates may be committed)
 .env
-**/.env
-app/server/.cache/
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+.aws/
+.ssh/
+*.pem
+*.key
+credentials.json
+service-account*.json
+*.local
 
-# Dependencies and build output
+# Dependencies, build output, and caches
 node_modules/
-app/dist/
-infra/cdk.out/
+dist/
+build/
+cdk.out/
+.cache/
+.vite/
+.npm/
+coverage/
+*.tsbuildinfo
 
-# Local logs and test output
+# Local logs, temporary files, and test output
 *.log
-app/review/walk/
-app/review/shots/
-app/review/mandi.json
+*.pid
+*.pid.lock
+*.tmp
+*.temp
+*.bak
+tmp/
+temp/
+playwright-report/
+test-results/
+
+# Editor and operating system files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
