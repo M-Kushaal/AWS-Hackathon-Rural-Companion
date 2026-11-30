@@ -2,7 +2,9 @@
 **Team Name:** Never_Gonna_Give_You_Up  
 **Team Members:** Kushaal Matam & Ganesh Preetham Vulise
 
-**Live demo:** https://rural-companion-kushaal.kushaal-9523.chatgpt.site
+**Live demo:** https://rural-companion-submission.sillyraven2048.chatgpt.site
+
+**Submission documents:** [Idea Brief, Build Summary, Prototype Link, and Code Repository Link](submission/README.md), available as PDF and editable Word documents.
 
 <p align="center">
   <img src="docs/assets/hero.svg" alt="Rural AI Companion — Local language. Practical answers. For everyday life in rural Maharashtra." width="100%">
@@ -71,8 +73,8 @@ Built for the **Techfest Campus to Cloud hackathon**.
 Use **Node.js 22** and npm.
 
 ```bash
-git clone https://github.com/M-Kushaal/AWS-Hackathon-Temp.git
-cd AWS-Hackathon-Temp/app
+git clone https://github.com/M-Kushaal/AWS-Hackathon-Rural-Companion.git
+cd AWS-Hackathon-Rural-Companion/app
 npm ci
 npm run dev
 ```

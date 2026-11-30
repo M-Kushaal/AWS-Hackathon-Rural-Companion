@@ -2,7 +2,7 @@
 **Team Name:** Never_Gonna_Give_You_Up  
 **Team Members:** Kushaal Matam & Ganesh Preetham Vulise
 
-**Live demo:** https://rural-companion-kushaal.kushaal-9523.chatgpt.site
+**Live demo:** https://rural-companion-submission.sillyraven2048.chatgpt.site
 
 # Rural AI Companion on ChatGPT Sites
 
