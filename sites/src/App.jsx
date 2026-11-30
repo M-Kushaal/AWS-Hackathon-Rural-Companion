@@ -186,7 +186,7 @@ export default function App() {
           ))}
 
           {!collapsed && (
-            <details className="group demo-group tone-village" open={DEMO_TOOLS.includes(active)}>
+            <details className="group demo-group tone-village" open>
               <summary className="group-title">
                 <ChevronRight size={14} strokeWidth={1.75} className="chev" aria-hidden="true" /> {t('task.demo')}
               </summary>
