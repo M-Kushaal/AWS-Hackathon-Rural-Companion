@@ -1,0 +1,27 @@
+{
+  "name": "rural-companion-sites",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build-sites.mjs",
+    "test": "node tests/land-parse.test.mjs && node --test tests/storage.test.mjs tests/speech.test.mjs tests/mandi-cache.test.mjs tests/mandi-source.test.mjs",
+    "test:worker": "node tests/sites-worker.mjs",
+    "preview:sites": "node tools/preview-sites.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.1152.0",
+    "@aws-sdk/client-dynamodb": "^3.1152.0",
+    "@aws-sdk/client-ssm": "^3.1152.0",
+    "leaflet": "^1.9.4",
+    "lucide-react": "^0.460.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "4.3.4",
+    "concurrently": "9.1.0",
+    "playwright": "^1.49.1",
+    "vite": "5.4.11"
+  }
+}

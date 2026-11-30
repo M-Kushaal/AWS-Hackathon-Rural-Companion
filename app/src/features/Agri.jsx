@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { postJSON } from '../lib/api.js';
 import {
   Sun, Moon, CloudSun, CloudMoon, Cloud, CloudFog, CloudDrizzle, CloudRain, CloudSnow, CloudLightning,
   MapPin, Calculator, ChevronRight,
@@ -10,6 +11,7 @@ import { VillagePicker, useVillage, villageById } from '../components/Shell.jsx'
 import { useLiveMandi, pick, commonDate, fmtArrival, median as medianOf } from '../lib/mandi.js';
 import { VILLAGES } from '../data/seed.js';
 import { ICON_PROPS } from '../components/icons.js';
+import { useLang, useT } from '../lib/i18n.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const HEAVY_RAIN_MM = 64.5; // IMD: 64.5 mm or more in 24 hours is heavy rain
@@ -38,7 +40,7 @@ const METRICS = {
   wind: { label: 'Wind', key: 'wind_speed_10m', unit: '', color: 'var(--tone-voice)' },
 };
 
-function useForecast(village) {
+function useForecast(village, revision) {
   const [state, setState] = useState({ status: 'loading' });
   useEffect(() => {
     const ctrl = new AbortController();
@@ -49,17 +51,30 @@ function useForecast(village) {
       '&hourly=temperature_2m,precipitation_probability,wind_speed_10m' +
       '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum' +
       '&timezone=Asia%2FKolkata&forecast_days=7';
-    fetch(url, { signal: ctrl.signal })
+    fetch(url, { signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(15_000)]) })
       .then((r) => {
         if (!r.ok) throw new Error(`Forecast request failed (${r.status})`);
         return r.json();
       })
-      .then((d) => setState({ status: 'ready', d }))
+      .then((d) => {
+        const fields = {
+          hourly: ['temperature_2m', 'precipitation_probability', 'wind_speed_10m'],
+          daily: ['weather_code', 'temperature_2m_max', 'temperature_2m_min', 'precipitation_probability_max', 'precipitation_sum'],
+        };
+        if (!d.current || typeof d.current.time !== 'string' ||
+            !['temperature_2m', 'relative_humidity_2m', 'weather_code', 'wind_speed_10m', 'is_day'].every((key) => Number.isFinite(d.current[key])) ||
+            !Object.entries(fields).every(([group, keys]) => Array.isArray(d[group]?.time) && d[group].time.length > 0 &&
+              d[group].time.every((time) => typeof time === 'string' && Number.isFinite(new Date(time).getTime())) &&
+              keys.every((key) => Array.isArray(d[group][key]) && d[group][key].length === d[group].time.length && d[group][key].every(Number.isFinite)))) {
+          throw new Error('Forecast data is incomplete');
+        }
+        setState({ status: 'ready', d });
+      })
       .catch((err) => {
-        if (err.name !== 'AbortError') setState({ status: 'error', message: err.message });
+        if (!ctrl.signal.aborted) setState({ status: 'error', message: err.message });
       });
     return () => ctrl.abort();
-  }, [village.lat, village.lon]);
+  }, [village.lat, village.lon, revision]);
   return state;
 }
 
@@ -90,6 +105,8 @@ function useWidth(ref, fallback = 800) {
 }
 
 function Chart({ points, metric }) {
+  const t = useT();
+  const { lang } = useLang();
   const boxRef = useRef(null);
   const W = useWidth(boxRef);
   const H = 150, top = 28, bottom = 26;
@@ -105,7 +122,7 @@ function Chart({ points, metric }) {
   const unit = METRICS[metric].unit;
   return (
     <div ref={boxRef}>
-    <svg className="wx-chart" width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${METRICS[metric].label} by hour`}>
+    <svg className="wx-chart" width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t('wx.byHour', { metric: t(`wx.${metric}`) })}>
       <path d={area} fill={color} opacity="0.18" />
       <path d={line} fill="none" stroke={color} strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
       {points.map((p, i) =>
@@ -113,7 +130,7 @@ function Chart({ points, metric }) {
           <g key={p.t}>
             <text x={Math.min(Math.max(x(i), 14), W - 14)} y={y(p.v) - 8} textAnchor="middle">{Math.round(p.v)}{unit}</text>
             <text x={Math.min(Math.max(x(i), 20), W - 20)} y={H - 6} textAnchor="middle">
-              {new Date(p.t).toLocaleTimeString('en-IN', { hour: 'numeric' })}
+              {new Date(p.t).toLocaleTimeString(`${lang}-IN`, { hour: 'numeric' })}
             </text>
           </g>
         ) : null
@@ -124,15 +141,18 @@ function Chart({ points, metric }) {
 }
 
 export function Weather() {
+  const t = useT();
+  const { lang } = useLang();
   const [villageId, setVillageId] = useVillage();
   const village = villageById(villageId);
-  const fc = useForecast(village);
+  const [revision, setRevision] = useState(0);
+  const fc = useForecast(village, revision);
   const [day, setDay] = useState(0);
   const [metric, setMetric] = useState('temp');
 
-  if (fc.status === 'loading') return <p className="muted">Loading the forecast for {village.name}</p>;
+  if (fc.status === 'loading') return <p className="muted" role="status">{t('wx.loading', { village: village.name })}</p>;
   if (fc.status === 'error') {
-    return <p className="error">Could not load the forecast ({fc.message}). Check the connection, then pick the village again.</p>;
+    return <div className="stack"><VillagePicker value={villageId} onChange={setVillageId} /><p className="error" role="alert">{t('wx.failed')}</p><button className="btn" onClick={() => setRevision((n) => n + 1)}>{t('wx.retry')}</button></div>;
   }
 
   const d = fc.d;
@@ -143,14 +163,20 @@ export function Weather() {
   const points = hoursFor(d, day, metric);
   const heavyDays = d.daily.time.filter((_, i) => d.daily.precipitation_sum[i] >= HEAVY_RAIN_MM);
   const nowDate = new Date(d.current.time);
+  const todayLabel = t('wx.today');
+  const heavyLabel = t('wx.heavy');
+  const translateDay = (date, condition, index) => t('wx.highLow', {
+    day: new Date(date).toLocaleDateString(`${lang}-IN`, { weekday: 'long' }), sky: t(`sky.${condition.label}`),
+    high: Math.round(d.daily.temperature_2m_max[index]), low: Math.round(d.daily.temperature_2m_min[index]),
+  });
 
   return (
     <div className="stack">
-      <section className="wx" aria-label={`Weather for ${village.name}`}>
+      <section className="wx" aria-label={t('wx.for', { village: village.name })}>
         <div className="row" style={{ alignItems: 'center', marginBottom: 12 }}>
           <MapPin {...ICON_PROPS} />
           <span className="strong">{village.name}, {village.district}</span>
-          <label htmlFor="wx-village" className="sr-only">Choose area</label>
+          <label htmlFor="wx-village" className="sr-only">{t('wx.area')}</label>
           <select id="wx-village" value={villageId} onChange={(e) => { setVillageId(e.target.value); setDay(0); }} style={{ minHeight: 30 }}>
             {VILLAGES.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
           </select>
@@ -162,28 +188,28 @@ export function Weather() {
             <span className="wx-temp">{Math.round(d.current.temperature_2m)}</span>
             <span className="wx-unit">°C</span>
             <div className="wx-facts">
-              <div>Rain chance: <span className="num">{rainNow ?? 0}%</span></div>
-              <div>Humidity: <span className="num">{d.current.relative_humidity_2m}%</span></div>
-              <div>Wind: <span className="num">{Math.round(d.current.wind_speed_10m)} km/h</span></div>
+              <div>{t('wx.rain')}: <span className="num">{rainNow ?? 0}%</span></div>
+              <div>{t('wx.humidity')}: <span className="num">{d.current.relative_humidity_2m}%</span></div>
+              <div>{t('wx.wind')}: <span className="num">{Math.round(d.current.wind_speed_10m)} km/h</span></div>
             </div>
           </div>
           <div className="wx-side">
-            <div className="big">Weather</div>
+            <div className="big">{t('wx.title')}</div>
             <div className="muted">
-              {nowDate.toLocaleDateString('en-IN', { weekday: 'long' })},{' '}
-              {nowDate.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}
+              {nowDate.toLocaleDateString(`${lang}-IN`, { weekday: 'long' })},{' '}
+              {nowDate.toLocaleTimeString(`${lang}-IN`, { hour: 'numeric', minute: '2-digit' })}
             </div>
-            <div className="muted">{now.label}</div>
+            <div className="muted">{t(`sky.${now.label}`)}</div>
           </div>
         </div>
 
-        <div className="wx-tabs" role="group" aria-label="Chart">
+        <div className="wx-tabs" role="group" aria-label={t('wx.chart')}>
           {Object.entries(METRICS).map(([k, m]) => (
-            <button key={k} type="button" aria-pressed={metric === k} onClick={() => setMetric(k)}>{m.label}</button>
+            <button key={k} type="button" aria-pressed={metric === k} onClick={() => setMetric(k)}>{t(`wx.${k}`)}</button>
           ))}
         </div>
         <p className="small muted">
-          {day === 0 ? 'Next 24 hours' : new Date(d.daily.time[day]).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' })}
+          {day === 0 ? t('wx.next') : new Date(d.daily.time[day]).toLocaleDateString(`${lang}-IN`, { weekday: 'long', day: 'numeric', month: 'short' })}
           {metric === 'wind' ? ', km/h' : ''}
         </p>
         <Chart points={points} metric={metric} />
@@ -194,11 +220,11 @@ export function Weather() {
             const Icon = s.Icon;
             const heavy = d.daily.precipitation_sum[i] >= HEAVY_RAIN_MM;
             return (
-              <button key={t} type="button" className="wx-day" aria-pressed={day === i} onClick={() => setDay(i)} aria-label={`${new Date(t).toLocaleDateString('en-IN', { weekday: 'long' })}, ${s.label}, high ${Math.round(d.daily.temperature_2m_max[i])}, low ${Math.round(d.daily.temperature_2m_min[i])}`}>
-                <span>{i === 0 ? 'Today' : new Date(t).toLocaleDateString('en-IN', { weekday: 'short' })}</span>
+              <button key={t} type="button" className="wx-day" aria-pressed={day === i} onClick={() => setDay(i)} aria-label={translateDay(t, s, i)}>
+                <span>{i === 0 ? todayLabel : new Date(t).toLocaleDateString(`${lang}-IN`, { weekday: 'short' })}</span>
                 <Icon size={28} strokeWidth={1.5} color={s.color} aria-hidden="true" />
                 <span className="num"><span className="hi">{Math.round(d.daily.temperature_2m_max[i])}°</span> <span className="lo">{Math.round(d.daily.temperature_2m_min[i])}°</span></span>
-                {heavy && <span className="small result-bad">Heavy rain</span>}
+                {heavy && <span className="small result-bad">{heavyLabel}</span>}
               </button>
             );
           })}
@@ -206,10 +232,10 @@ export function Weather() {
       </section>
 
       <p className="small muted">
-        Forecast from Open-Meteo for {village.name}.{' '}
+        {t('wx.source', { village: village.name })}{' '}
         {heavyDays.length
-          ? `Heavy rain (64.5 mm or more in a day) expected on ${heavyDays.map((t) => fmtDate(t)).join(', ')}.`
-          : 'No heavy rain (64.5 mm or more in a day) in the next seven days.'}
+          ? t('wx.heavyDates', { dates: heavyDays.map((date) => new Date(date).toLocaleDateString(`${lang}-IN`, { day: 'numeric', month: 'short' })).join(', ') })
+          : t('wx.noHeavy')}
       </p>
     </div>
   );
@@ -248,6 +274,8 @@ function outlookFor(monthsAhead, liveStart) {
       : `sample price for ${MONTHS[curMonth]} ${curYear}`,
     fromMonth: MONTHS[curMonth],
     toMonth: MONTHS[targetMonth],
+    fromYear: curYear,
+    toYear: targetYear,
     targetLabel: `${MONTHS[targetMonth]} ${targetYear}`,
     expected: start * (1 + median),
     lowChange: changes[0],
@@ -266,9 +294,9 @@ function useClimate(village) {
   useEffect(() => {
     const endDate = new Date(Date.now() - ARCHIVE_LAG_DAYS * 86400000);
     const end = isoDay(endDate);
-    const cacheKey = `climate.${village.id}.${end}`;
+    const cacheKey = `climate.v2.${village.id}.${end}`;
     const cached = readStored(cacheKey, null);
-    if (cached) {
+    if (cached && cached.end === end && cached.years >= 1 && ['years', 'rainNow', 'rainAvg', 'tempNow', 'tempAvg'].every((key) => Number.isFinite(cached[key]))) {
       setResult(cached);
       setError('');
       return;
@@ -279,7 +307,7 @@ function useClimate(village) {
     const url =
       `https://archive-api.open-meteo.com/v1/archive?latitude=${village.lat}&longitude=${village.lon}` +
       `&start_date=2016-01-01&end_date=${end}&daily=precipitation_sum,temperature_2m_mean&timezone=Asia/Kolkata`;
-    fetch(url, { signal: ctrl.signal })
+    fetch(url, { signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(15_000)]) })
       .then((r) => {
         if (!r.ok) throw new Error(`Archive request failed (${r.status})`);
         return r.json();
@@ -293,13 +321,13 @@ function useClimate(village) {
           for (let k = 0; k < 30; k++) {
             const day = isoDay(new Date(Date.UTC(endDay.getUTCFullYear(), endDay.getUTCMonth(), endDay.getUTCDate() - k)));
             const i = dates.indexOf(day);
-            if (i >= 0 && rain[i] != null && temp[i] != null) {
+            if (i >= 0 && Number.isFinite(rain[i]) && Number.isFinite(temp[i])) {
               r += rain[i];
               t += temp[i];
               n++;
             }
           }
-          return n ? { rain: r, temp: t / n } : null;
+          return n === 30 ? { rain: r, temp: t / n } : null;
         };
         const now = sumWindow(new Date(end + 'T00:00:00Z'));
         const pastWindows = [];
@@ -328,6 +356,8 @@ function useClimate(village) {
 }
 
 export function PriceOutlook() {
+  const t = useT();
+  const { lang } = useLang();
   const [villageId, setVillageId] = useVillage();
   const village = villageById(villageId);
   const [monthsAhead, setMonthsAhead] = useStored('outlook.months', 3);
@@ -341,15 +371,19 @@ export function PriceOutlook() {
   const climate = useClimate(village);
 
   const pct = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(1)}%`;
+  const month = (value) => new Date(2000, MONTHS.indexOf(value), 1).toLocaleDateString(`${lang}-IN`, { month: 'short' });
+  const source = o && (liveStart
+    ? t('out.liveSource', { n: liveStart.reports, date: liveStart.date })
+    : t('out.sampleSource', { date: `${month(o.fromMonth)} ${o.fromYear}` }));
 
   return (
     <div className="stack tone-agri">
       <div className="row">
-        <VillagePicker value={villageId} onChange={setVillageId} label="Village, for climate" />
+        <VillagePicker value={villageId} onChange={setVillageId} label={t('out.village')} />
         <div className="field">
-          <label htmlFor="ahead">Sell in</label>
+          <label htmlFor="ahead">{t('out.sellIn')}</label>
           <select id="ahead" value={monthsAhead} onChange={(e) => setMonthsAhead(Number(e.target.value))}>
-            {[1, 2, 3, 4, 5, 6].map((m) => <option key={m} value={m}>{m} {m === 1 ? 'month' : 'months'}</option>)}
+            {[1, 2, 3, 4, 5, 6].map((m) => <option key={m} value={m}>{t('out.months', { n: m })}</option>)}
           </select>
         </div>
       </div>
@@ -357,22 +391,20 @@ export function PriceOutlook() {
       {/* No estimate is shown from invented history: a number here would be read as a forecast. */}
       {ONION_HISTORY_IS_SAMPLE ? (
         <section className="panel stack">
-          <h2>No estimate yet</h2>
+          <h2>{t('out.noEstimate')}</h2>
           <p>
-            An estimate needs at least five years of real monthly onion prices. The app does not have them yet, so it does
-            not show a number. Today’s price is in Best mandi.
+            {t('out.historyRequired')}
           </p>
           <p className="small muted">
-            To turn this on, load monthly modal prices from AGMARKNET (for example the CEDA Ashoka archive) into the app.
-            The example below shows how the estimate will be worked out, using sample numbers.
+            {t('out.historySetup')}
           </p>
         </section>
       ) : (
         o && (
           <div className="stats">
-            <div className="stat"><div className="value tone num">₹{fmtNum(o.expected)}</div><span className="label small muted">Estimate for {o.targetLabel}, per quintal</span></div>
-            <div className="stat"><div className="value num">₹{fmtNum(o.low)} to ₹{fmtNum(o.high)}</div><span className="label small muted">Range from past years</span></div>
-            <div className="stat"><div className="value num">₹{fmtNum(o.start)}</div><span className="label small muted">Starting price</span></div>
+            <div className="stat"><div className="value tone num">₹{fmtNum(o.expected)}</div><span className="label small muted">{t('out.estimate', { date: `${month(o.toMonth)} ${o.toYear}` })}</span></div>
+            <div className="stat"><div className="value num">₹{fmtNum(o.low)} – ₹{fmtNum(o.high)}</div><span className="label small muted">{t('out.range')}</span></div>
+            <div className="stat"><div className="value num">₹{fmtNum(o.start)}</div><span className="label small muted">{t('out.start')}</span></div>
           </div>
         )
       )}
@@ -382,25 +414,25 @@ export function PriceOutlook() {
           <details className="explain">
             <summary>
               <ChevronRight size={16} strokeWidth={1.75} className="chev" aria-hidden="true" />
-              <Calculator {...ICON_PROPS} /> {ONION_HISTORY_IS_SAMPLE ? 'How the estimate will be worked out (example with sample numbers)' : 'How this estimate is calculated'}
+              <Calculator {...ICON_PROPS} /> {t(ONION_HISTORY_IS_SAMPLE ? 'out.howExample' : 'out.how')}
             </summary>
             <ol>
-              <li>Start from <span className="strong num">₹{fmtNum(o.start)}</span>, the {o.startLabel}.</li>
-              <li>For each past year, see how much the price changed from {o.fromMonth} to {o.toMonth} ({monthsAhead} {monthsAhead === 1 ? 'month' : 'months'}). The table below lists them.</li>
-              <li>Take the middle of those changes (the median): <span className="strong num">{pct(o.median)}</span>. The smallest was {pct(o.lowChange)} and the largest {pct(o.highChange)}.</li>
+              <li>{t('out.stepStart', { price: fmtNum(o.start), source })}</li>
+              <li>{t('out.stepPast', { from: month(o.fromMonth), to: month(o.toMonth), n: monthsAhead })}</li>
+              <li>{t('out.stepMedian', { median: pct(o.median), low: pct(o.lowChange), high: pct(o.highChange) })}</li>
               <li>
-                Estimate = ₹{fmtNum(o.start)} × (1 {o.median >= 0 ? '+' : '−'} {Math.abs(o.median * 100).toFixed(1)}%) = <span className="strong num">₹{fmtNum(o.expected)}</span>. The range applies the smallest and largest change the same way.
+                {t('out.stepEstimate', { start: fmtNum(o.start), sign: o.median >= 0 ? '+' : '−', percent: Math.abs(o.median * 100).toFixed(1), expected: fmtNum(o.expected) })}
               </li>
-              <li>Weather is shown below for context but is not used: five years of prices are too few to show how rain or heat moves the price.</li>
+              <li>{t('out.stepWeather')}</li>
             </ol>
             <table className="table" style={{ marginTop: 12 }}>
-              <caption className="sr-only">Past changes used in the estimate</caption>
+              <caption className="sr-only">{t('out.table')}</caption>
               <thead>
                 <tr>
-                  <th>Past year</th>
-                  <th className="num">{o.fromMonth}, ₹</th>
-                  <th className="num">{o.toMonth}, ₹</th>
-                  <th className="num">Change</th>
+                  <th>{t('out.pastYear')}</th>
+                  <th className="num">{month(o.fromMonth)}, ₹</th>
+                  <th className="num">{month(o.toMonth)}, ₹</th>
+                  <th className="num">{t('out.change')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -419,25 +451,25 @@ export function PriceOutlook() {
       )}
 
       <div className="panel stack">
-        <h2>Local climate, last 30 days</h2>
-        {climate.error && <p className="error">Climate data unavailable: {climate.error}</p>}
-        {!climate.result && !climate.error && <p className="muted">Loading archive for {village.name}</p>}
+        <h2>{t('out.climate')}</h2>
+        {climate.error && <p className="error">{t('out.unavailable')}</p>}
+        {!climate.result && !climate.error && <p className="muted">{t('out.loading', { village: village.name })}</p>}
         {climate.result && (
           <>
             <table className="table">
               <thead>
                 <tr>
                   <th />
-                  <th className="num">Last 30 days</th>
-                  <th className="num">Average, {climate.result.years} earlier years</th>
+                  <th className="num">{t('out.period')}</th>
+                  <th className="num">{t('out.average', { years: climate.result.years })}</th>
                 </tr>
               </thead>
               <tbody>
-                <tr><td>Rain, mm</td><td className="num">{fmtNum(climate.result.rainNow)}</td><td className="num">{fmtNum(climate.result.rainAvg)}</td></tr>
-                <tr><td>Mean temperature, °C</td><td className="num">{fmtNum(climate.result.tempNow, 1)}</td><td className="num">{fmtNum(climate.result.tempAvg, 1)}</td></tr>
+                <tr><td>{t('out.rain')}</td><td className="num">{fmtNum(climate.result.rainNow)}</td><td className="num">{fmtNum(climate.result.rainAvg)}</td></tr>
+                <tr><td>{t('out.temperature')}</td><td className="num">{fmtNum(climate.result.tempNow, 1)}</td><td className="num">{fmtNum(climate.result.tempAvg, 1)}</td></tr>
               </tbody>
             </table>
-            <p className="small muted">Open-Meteo archive for {village.name}, data to {fmtDate(climate.result.end)}.</p>
+            <p className="small muted">{t('out.source', { village: village.name, date: new Date(climate.result.end).toLocaleDateString(`${lang}-IN`, { day: 'numeric', month: 'short', year: 'numeric' }) })}</p>
           </>
         )}
       </div>
@@ -447,13 +479,25 @@ export function PriceOutlook() {
 
 // ---------- Crop photo (needs an AI key on the server for live answers) ----------
 export function CropPhoto() {
-  const [lang, setLang] = useStored('crop.lang', 'mr');
+  const t = useT();
+  const { lang: uiLang } = useLang();
+  const [lang, setLang] = useStored('crop.lang', uiLang);
   const [symptoms, setSymptoms] = useState('');
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
+  const requestRef = useRef(null);
+  useEffect(() => () => requestRef.current?.abort(), []);
+
+  function resetResult() {
+    requestRef.current?.abort();
+    requestRef.current = null;
+    setBusy(false);
+    setResult(null);
+    setError('');
+  }
 
   useEffect(() => {
     if (!file) return setPreview('');
@@ -464,28 +508,32 @@ export function CropPhoto() {
 
   async function submit(e) {
     e.preventDefault();
-    if (!file) return;
+    if (!file || requestRef.current) return;
     if (file.size > 4 * 1024 * 1024) {
-      setError('Photo is larger than 4 MB. Use a smaller photo.');
+      setError('crop.large');
       return;
     }
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setError('crop.type');
+      return;
+    }
+    const request = new AbortController();
+    requestRef.current = request;
     setBusy(true);
     setError('');
     setResult(null);
     try {
       const imageBase64 = await readAsBase64(file);
-      const res = await fetch('/api/crop', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ imageBase64, mediaType: file.type, symptoms, lang }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Request failed');
-      setResult(data);
+      if (request.signal.aborted) return;
+      const data = await postJSON('/api/crop', { imageBase64, mediaType: file.type, symptoms, lang }, { signal: request.signal });
+      if (!request.signal.aborted && requestRef.current === request) setResult(data);
     } catch (err) {
-      setError(`${err.message}. Your photo was not saved.`);
+      if (!request.signal.aborted && requestRef.current === request && err.name !== 'AbortError') setError('crop.failed');
     } finally {
-      setBusy(false);
+      if (requestRef.current === request) {
+        requestRef.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -493,36 +541,35 @@ export function CropPhoto() {
     <form className="stack tone-agri" onSubmit={submit}>
       <div className="row">
         <div className="field">
-          <label htmlFor="photo">Photo, JPEG, PNG or WebP</label>
-          <input id="photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+          <label htmlFor="photo">{t('crop.photo')}</label>
+          <input id="photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => { resetResult(); setFile(e.target.files?.[0] || null); }} />
         </div>
         <div className="field">
-          <span className="label" id="crop-lang-label">Reply in</span>
+          <span className="label" id="crop-lang-label">{t('crop.reply')}</span>
           <div className="segmented" role="group" aria-labelledby="crop-lang-label">
             {[['mr', 'मराठी'], ['hi', 'हिन्दी'], ['en', 'English']].map(([code, label]) => (
-              <button key={code} type="button" aria-pressed={lang === code} onClick={() => setLang(code)}>{label}</button>
+              <button key={code} type="button" aria-pressed={lang === code} onClick={() => { if (code !== lang) { resetResult(); setLang(code); } }}>{label}</button>
             ))}
           </div>
         </div>
       </div>
 
-      {preview && <img src={preview} alt="Selected crop photo" style={{ maxWidth: 320, width: '100%', borderRadius: 6, border: '1px solid var(--line)' }} />}
+      {preview && <img src={preview} alt={t('crop.preview')} style={{ maxWidth: 320, width: '100%', borderRadius: 6, border: '1px solid var(--line)' }} />}
 
       <div className="field">
-        <label htmlFor="symptoms">What you see</label>
-        <textarea id="symptoms" value={symptoms} onChange={(e) => setSymptoms(e.target.value)} />
+        <label htmlFor="symptoms">{t('crop.see')}</label>
+        <textarea id="symptoms" value={symptoms} onChange={(e) => { resetResult(); setSymptoms(e.target.value); }} />
       </div>
 
       <div className="row">
-        <button className="btn primary" type="submit" disabled={!file || busy}>{busy ? 'Checking' : 'Check photo'}</button>
+        <button className="btn primary" type="submit" disabled={!file || busy}>{t(busy ? 'crop.checking' : 'crop.check')}</button>
       </div>
-      <p className="small muted">Check photo sends the photo and your note to Google Gemini. The photo is not saved.</p>
+      <p className="small muted">{t('crop.privacy')}</p>
 
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error" role="alert">{t(error)}</p>}
       {result && (
         <div className="panel">
-          <p style={{ whiteSpace: 'pre-wrap' }}>{result.answer || result.message}</p>
-          {result.mode === 'demo' && <p className="small muted" style={{ marginTop: 8 }}>Demo mode. No photo was sent to a model.</p>}
+          <p style={{ whiteSpace: 'pre-wrap' }} lang={lang}>{result.mode === 'demo' ? t('crop.unavailable') : result.answer || result.message}</p>
         </div>
       )}
     </form>

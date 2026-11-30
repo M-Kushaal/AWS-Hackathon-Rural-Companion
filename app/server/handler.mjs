@@ -1,6 +1,7 @@
 // Server-side answers for the app. Plain functions, so the same file can later be wrapped
 // as an AWS Lambda handler. The only Node-specific part is the price snapshot (snapshot.mjs).
 import { loadSnapshot, saveSnapshot } from './snapshot.mjs';
+import { fetchMandiReport } from './mandi-source.mjs';
 
 export const LANGUAGES = {
   mr: { name: 'Marathi (मराठी)' },
@@ -10,7 +11,8 @@ export const LANGUAGES = {
 
 export const MAX_QUESTION_CHARS = 1000;
 const MAX_DOC_CHARS = 8000;
-const MODEL_TIMEOUT_MS = 90_000;
+// Leave time for price context, secret loading and a response within Lambda's 60-second limit.
+const MODEL_TIMEOUT_MS = 35_000;
 
 // Shown to people when no AI provider is configured. The app shows its own translated text for code 'no-ai';
 // setup instructions go to the server log only (see dev-server.mjs).
@@ -46,13 +48,17 @@ function hasKey() {
 // history: earlier turns [{ role: 'user' | 'assistant', text }], oldest first.
 async function callModel({ system, content, maxTokens = 400, history = [] }) {
   const p = provider();
+  let reply;
   if (p === 'bedrock') {
     const { callBedrock } = await import('./bedrock.mjs'); // loaded only on AWS, so local runs need no AWS SDK
-    return callBedrock({ system, content, maxTokens, history, timeoutMs: MODEL_TIMEOUT_MS, httpError });
+    reply = await callBedrock({ system, content, maxTokens, history, timeoutMs: MODEL_TIMEOUT_MS, httpError });
+  } else {
+    reply = await (p === 'gemini'
+      ? callGemini({ system, content, maxTokens, history })
+      : callAnthropic({ system, content, maxTokens, history }));
   }
-  return p === 'gemini'
-    ? callGemini({ system, content, maxTokens, history })
-    : callAnthropic({ system, content, maxTokens, history });
+  if (!reply?.trim()) throw httpError(502, 'The model returned no usable answer. Try again');
+  return reply;
 }
 
 async function callGemini({ system, content, maxTokens, history }) {
@@ -141,10 +147,36 @@ function parseJsonObject(text) {
   const match = text.match(/\{[\s\S]*\}/);
   if (!match) throw httpError(502, 'Model reply was not JSON');
   try {
-    return JSON.parse(match[0]);
+    const value = JSON.parse(match[0]);
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected object');
+    return value;
   } catch {
     throw httpError(502, 'Model reply was not valid JSON');
   }
+}
+
+function landFields(text) {
+  const value = parseJsonObject(text);
+  const fields = {};
+  for (const key of ['survey_no', 'owner', 'area', 'village']) {
+    if (value[key] != null && typeof value[key] !== 'string') throw httpError(502, 'The model returned invalid land fields. Try again or enter them manually');
+    fields[key] = value[key]?.trim() || null;
+  }
+  for (const key of ['signature_present', 'stamp_present']) {
+    if (value[key] != null && typeof value[key] !== 'boolean') throw httpError(502, 'The model returned invalid document checks. Try again or enter them manually');
+    fields[key] = value[key] ?? null;
+  }
+  return fields;
+}
+
+function complaintFields(text) {
+  const value = parseJsonObject(text);
+  const fields = {};
+  for (const key of ['local', 'english', 'subject_local', 'subject_english', 'department', 'department_local']) {
+    if (typeof value[key] !== 'string' || !value[key].trim()) throw httpError(502, 'The model returned an incomplete complaint. Try again');
+    fields[key] = value[key].trim();
+  }
+  return fields;
 }
 
 function requireLang(lang) {
@@ -192,8 +224,9 @@ export async function answer({ question, lang, history }) {
 const PLAIN_TEXT_RULE = 'Write plain text only: no Markdown, no asterisks, no headings. Use "1." style numbering for lists.';
 
 const APP_TABS =
-  'This app has these tabs you can point to: "Mandi prices" (live crop prices by state, district and crop), "Profit ranking" (money left after transport and fee), ' +
-  '"Price outlook" (estimate a few months ahead, uses sample history), "Scheme finder", "Land record check", "Emergency SOS".';
+  'This app has these tools you can point to: "Best mandi" (live crop prices and money left after transport and fees), ' +
+  '"Weather", "Crop photo", "Scheme finder", "Land records", and "Emergency SOS". ' +
+  'Price outlook is a demonstration only and does not provide a forecast because real price history is not connected.';
 
 // Removes Markdown the model may still add, since the app shows replies as plain text.
 function cleanReply(text) {
@@ -213,12 +246,13 @@ async function liveFacts() {
       .filter((r) => !r.suspect && r.commodity.toLowerCase() === 'onion')
       .sort((a, b) => b.modal_price - a.modal_price);
     if (!good.length) return '';
-    const mid = good[Math.floor(good.length / 2)].modal_price;
+    const middle = Math.floor(good.length / 2);
+    const mid = good.length % 2 ? good[middle].modal_price : (good[middle - 1].modal_price + good[middle].modal_price) / 2;
     const top = good[0];
     const low = good[good.length - 1];
     return (
       `AGMARKNET onion prices for Maharashtra, reported ${good[0].arrival_date}, in rupees per quintal (modal): ` +
-      `median ${mid} across ${good.length} mandis; highest ${top.modal_price} at ${top.market}; lowest ${low.modal_price} at ${low.market}. ` +
+      `median ${mid} across ${good.length} price reports; highest ${top.modal_price} at ${top.market}; lowest ${low.modal_price} at ${low.market}. ` +
       'Call it the median, not the average. Mandis not listed here did not report.'
     );
   } catch {
@@ -245,7 +279,7 @@ export async function extractLand({ text, docType }) {
     ].join(' '),
     content: `Document type: ${docType}\n\n${body}`,
   });
-  return { mode: 'live', fields: parseJsonObject(reply) };
+  return { mode: 'live', fields: landFields(reply) };
 }
 
 // Crop photo: possible causes from a photo and a symptom description.
@@ -255,6 +289,15 @@ export async function cropAdvice({ imageBase64, mediaType, symptoms, lang }) {
     throw httpError(400, 'Image must be JPEG, PNG or WebP');
   }
   if (!imageBase64) throw httpError(400, 'Image is missing');
+  if (typeof imageBase64 !== 'string' || imageBase64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(imageBase64)) {
+    throw httpError(400, 'Image data is invalid');
+  }
+  const image = Buffer.from(imageBase64, 'base64');
+  if (image.length > 4 * 1024 * 1024) throw httpError(413, 'Photo is larger than 4 MB. Use a smaller photo');
+  const matchesType = mediaType === 'image/jpeg' ? image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff
+    : mediaType === 'image/png' ? image.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    : image.subarray(0, 4).toString() === 'RIFF' && image.subarray(8, 12).toString() === 'WEBP';
+  if (!matchesType) throw httpError(400, 'Photo contents do not match the selected image type');
   if (!hasKey()) return { mode: 'demo', code: 'no-ai', message: NO_KEY_MESSAGE };
 
   const reply = await callModel({
@@ -278,7 +321,6 @@ export async function cropAdvice({ imageBase64, mediaType, symptoms, lang }) {
 // Live mandi prices from data.gov.in (AGMARKNET). The key stays on the server.
 // The feed holds only the current day and fills up during the day, so every crop for a state is
 // fetched in one call, filtered in the app, and the last non-empty report is kept as a fallback.
-const MANDI_RESOURCE = '9ef84268-d588-465a-a308-a864a43d0070';
 const MANDI_CACHE_MS = 30 * 60 * 1000;
 const MIN_PLAUSIBLE_PER_QUINTAL = 200;
 const mandiCache = new Map(); // state -> { at, data }
@@ -294,27 +336,24 @@ export async function mandiPrices({ state = 'Maharashtra', fresh = false } = {})
   const cached = mandiCache.get(state);
   if (!fresh && cached && Date.now() - cached.at < MANDI_CACHE_MS) return cached.data; // the scheduled refresh skips the cache
 
-  const params = new URLSearchParams({ 'api-key': apiKey, format: 'json', limit: '5000' });
-  params.set('filters[state]', state);
   // If data.gov.in is down or slow, serve the last saved report (marked as such) rather than an error.
   let body;
+  let records;
   try {
-    const res = await fetch(`https://api.data.gov.in/resource/${MANDI_RESOURCE}?${params}`, { signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) throw new Error(`data.gov.in returned ${res.status}`);
-    body = await res.json();
+    body = await fetchMandiReport({ apiKey, state });
+    records = body.records.map(normaliseRecord).filter(Boolean);
+    if (body.records.length && !records.length) throw new Error('data.gov.in returned no valid price records');
   } catch (err) {
     console.error(`Price source failed for ${state}: ${err.message}`);
     const snap = await loadSnapshot(state);
-    if (!snap) throw httpError(502, 'The price source is not reachable and there is no saved report yet');
+    if (!snap) throw httpError(502, `${err.message}. No saved report is available yet`);
     const data = { ...snap, stale: true, message: `Could not reach data.gov.in. Showing the last saved ${state} report.` };
     mandiCache.set(state, { at: Date.now() - MANDI_CACHE_MS + 2 * 60_000, data }); // retry the source in 2 minutes
     return data;
   }
-  const records = (body.records || []).map(normaliseRecord).filter((r) => Number.isFinite(r.modal_price));
-
   let data;
   if (records.length > 0) {
-    data = { mode: 'live', stale: false, source: 'data.gov.in (AGMARKNET)', fetchedAt: new Date().toISOString(), state, records };
+    data = { mode: 'live', stale: false, coverageLimited: body.truncated, source: 'data.gov.in (AGMARKNET)', fetchedAt: new Date().toISOString(), state, records };
     await saveSnapshot(state, data);
   } else {
     const snap = await loadSnapshot(state);
@@ -326,19 +365,30 @@ export async function mandiPrices({ state = 'Maharashtra', fresh = false } = {})
   return data;
 }
 
-function normaliseRecord(r) {
+export function normaliseRecord(r) {
+  if (!r || typeof r !== 'object') return null;
+  const date = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(r.arrival_date || '').trim());
+  if (!date) return null;
+  const [, dd, mm, yyyy] = date.map(Number);
+  const parsed = new Date(Date.UTC(yyyy, mm - 1, dd));
+  if (parsed.getUTCFullYear() !== yyyy || parsed.getUTCMonth() !== mm - 1 || parsed.getUTCDate() !== dd) return null;
   const modal = Number(r.modal_price);
+  const min = Number(r.min_price);
+  const max = Number(r.max_price);
+  if (![r.modal_price, r.min_price, r.max_price].every((v) => v != null && String(v).trim() !== '') ||
+      ![modal, min, max].every(Number.isFinite) || modal <= 0 || min < 0 || max < min ||
+      !['commodity', 'market', 'district'].every((k) => typeof r[k] === 'string' && r[k].trim())) return null;
   return {
     commodity: String(r.commodity || '').trim(),
     market: String(r.market || '').trim(),
     district: String(r.district || '').trim(),
     variety: r.variety,
-    arrival_date: r.arrival_date,
-    min_price: Number(r.min_price),
-    max_price: Number(r.max_price),
+    arrival_date: r.arrival_date.trim(),
+    min_price: min,
+    max_price: max,
     modal_price: modal,
     // Below ₹200 per quintal (₹2 per kg) is almost certainly a per-kg entry, not per quintal.
-    suspect: modal < MIN_PLAUSIBLE_PER_QUINTAL,
+    suspect: modal < MIN_PLAUSIBLE_PER_QUINTAL || modal < min || modal > max,
   };
 }
 
@@ -422,6 +472,8 @@ function pcmToWav(pcm, rate) {
 // ---------- Civic complaints: clean up spoken text, give a local and an English version ----------
 export async function complaintDraft({ raw, lang, category, district }) {
   requireLang(lang);
+  if (!['Water supply', 'Road', 'Electricity', 'Ration', 'Health', 'Other'].includes(category)) throw httpError(400, 'Unknown complaint category');
+  if (typeof district !== 'string' || !district.trim() || district.length > 100) throw httpError(400, 'Invalid district');
   const body = String(raw ?? '').trim();
   if (!body) throw httpError(400, 'Complaint is empty');
   if (body.length > 3000) throw httpError(400, 'Complaint is over 3,000 characters');
@@ -443,5 +495,5 @@ export async function complaintDraft({ raw, lang, category, district }) {
     ].join(' '),
     content: body,
   });
-  return { mode: 'live', draft: parseJsonObject(reply) };
+  return { mode: 'live', draft: complaintFields(reply) };
 }

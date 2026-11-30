@@ -6,8 +6,19 @@
   "scripts": {
     "dev": "concurrently -n api,web -c blue,green \"node server/dev-server.mjs\" \"vite\"",
     "server": "node server/dev-server.mjs",
-    "build": "vite build",
-    "preview": "vite preview"
+    "build": "node tools/build.mjs",
+    "test": "node tests/land-parse.test.mjs && node --test tests/server.test.mjs tests/storage.test.mjs tests/speech.test.mjs tests/dev-server.test.mjs tests/mandi-cache.test.mjs tests/secrets.test.mjs tests/network-recovery.test.mjs tests/mandi-source.test.mjs",
+    "test:browser:facilities": "node tests/facilities-recovery-browser.mjs",
+    "test:browser": "node tests/browser-review.mjs",
+    "test:browser:edge": "node tests/browser-edge.mjs",
+    "test:browser:iteration": "node tests/browser-iteration.mjs",
+    "test:browser:crop": "node tests/crop-request.mjs",
+    "test:browser:mandi": "node tests/mandi-browser.mjs",
+    "test:browser:voice": "node tests/voice-accessibility.mjs",
+    "test:browser:documents": "node tests/documents-requests-browser.mjs",
+    "test:offline": "node tests/offline-review.mjs",
+    "test:offline:upgrade": "node tests/offline-upgrade.mjs",
+    "preview": "node tools/preview.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.1152.0",

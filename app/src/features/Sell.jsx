@@ -110,7 +110,7 @@ export default function SellCrop() {
   let source = null;
   if (live.status === 'loading') source = <p className="muted">{t('sell.loading')}</p>;
   else if (live.status === 'empty') source = <p className="notice">{t('sell.empty', { state: STATE })}</p>;
-  else if (live.status !== 'live') source = <p className="error">{t('sell.failed', { msg: live.message || live.data?.message || 'no data' })}</p>;
+  else if (live.status !== 'live') source = <div className="stack"><p className="error" role="alert">{t('sell.failed', { msg: live.message || live.data?.message || 'no data' })}</p><button className="btn" type="button" onClick={live.retry}>{t('health.retry')}</button></div>;
   else if (typeof navigator !== 'undefined' && !navigator.onLine) source = <p className="notice">{t('sell.offline', { date: date ? fmtArrival(date) : '' })}</p>;
   else if (live.cached) source = <p className="notice">{t('sell.cached', { date: date ? fmtArrival(date) : '', time: fmtTime(live.data.fetchedAt) })}</p>;
   else if (live.stale) source = <p className="notice">{t('sell.stale', { state: STATE, date: date ? fmtArrival(date) : '' })}</p>;
@@ -134,6 +134,7 @@ export default function SellCrop() {
       </div>
 
       {source}
+      {live.data?.coverageLimited && <p className="notice">{t('sell.partial')}</p>}
 
       {live.status === 'live' && (
         <>

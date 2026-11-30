@@ -1,5 +1,8 @@
 import { createContext, useContext } from 'react';
 import { DOCS_DICT } from './i18n-docs.js';
+import { AGRI_DICT } from './i18n-agri.js';
+import { HEALTH_DICT } from './i18n-health.js';
+import { RECORDS_DICT } from './i18n-records.js';
 
 // App-wide language. Navigation, the assistant and the selling workflow are fully translated.
 // Screens not yet translated say so (see `screen.notTranslated`).
@@ -115,6 +118,8 @@ const DICT = {
   'voice.speakBig': { en: 'Speak your question', mr: 'तुमचा प्रश्न बोला', hi: 'अपना सवाल बोलें' },
   'voice.speakAgain': { en: 'Speak', mr: 'बोला', hi: 'बोलें' },
   'voice.tryAsking': { en: 'Try asking', mr: 'असे विचारून पहा', hi: 'ऐसे पूछकर देखें' },
+  'voice.explore': { en: 'Open a practical tool', mr: 'उपयुक्त साधन उघडा', hi: 'उपयोगी टूल खोलें' },
+  'sell.partial': { en: 'This report contains only part of the available market data. Other markets may have better prices.', mr: 'या अहवालात उपलब्ध बाजार माहितीचा काही भाग आहे. इतर बाजारांत चांगले भाव असू शकतात.', hi: 'इस रिपोर्ट में उपलब्ध बाजार डेटा का कुछ हिस्सा है। दूसरे बाजारों में बेहतर भाव हो सकते हैं।' },
   'voice.ex1': { en: 'Which mandi gives the best onion price today?', mr: 'आज कांद्याला कोणत्या बाजारात सर्वात चांगला भाव आहे?', hi: 'आज प्याज का सबसे अच्छा भाव किस मंडी में है?' },
   'voice.ex2': { en: 'Which schemes can a small farmer apply for?', mr: 'लहान शेतकऱ्यासाठी कोणत्या योजना आहेत?', hi: 'छोटे किसान के लिए कौन सी योजनाएं हैं?' },
   'voice.ex3': { en: 'What should I check on my 7/12 extract?', mr: 'माझ्या सातबारा उताऱ्यावर काय तपासावे?', hi: 'मेरे 7/12 उतारे में क्या जांचना चाहिए?' },
@@ -247,3 +252,4 @@ const DICT = {
 
 // Land records, Complaints, Schemes and Applications.
 Object.assign(DICT, DOCS_DICT);
+Object.assign(DICT, AGRI_DICT, HEALTH_DICT, RECORDS_DICT);

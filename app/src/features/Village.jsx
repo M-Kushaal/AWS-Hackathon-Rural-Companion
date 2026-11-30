@@ -2,16 +2,19 @@ import { useMemo, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Landmark } from 'lucide-react';
 import { ALERT_EVENTS, VILLAGES } from '../data/seed.js';
 import { useFacilities, TYPE_COLOR } from '../lib/facilities.js';
-import { distanceKm, fmtDate, fmtInr, fmtNum } from '../lib/geo.js';
-import { useStored } from '../lib/storage.js';
+import { distanceKm, fmtNum } from '../lib/geo.js';
+import { useStored, newRecordId } from '../lib/storage.js';
 import { useVillage, villageById, VillagePicker } from '../components/Shell.jsx';
 import MapView from '../components/MapView.jsx';
 import { ICON_PROPS } from '../components/icons.js';
+import { useLang, useT } from '../lib/i18n.js';
 
 // ---------- Village map (real facilities; villages far from a hospital or PHC are marked) ----------
 const GAP_KM = 15; // no hospital or PHC within this distance counts as a gap
 
 export function VillageMap() {
+  const t = useT();
+  const { lang } = useLang();
   const [villageId, setVillageId] = useVillage();
   const village = villageById(villageId);
   const src = useFacilities();
@@ -29,7 +32,7 @@ export function VillageMap() {
 
   const points = useMemo(
     () => [
-      ...near.map((f) => ({ id: f.id, lat: f.lat, lon: f.lon, color: TYPE_COLOR[f.type], radius: 5, label: `${f.name}, ${f.type}` })),
+      ...near.map((f) => ({ id: f.id, lat: f.lat, lon: f.lon, color: TYPE_COLOR[f.type], radius: 5, label: `${f.name}, ${t(f.type === 'Hospital' ? 'vlg.hospital' : 'vlg.phc')}` })),
       ...villages.map((v) => ({
         id: v.id,
         lat: v.lat,
@@ -37,33 +40,33 @@ export function VillageMap() {
         color: v.gap ? '#c62828' : '#17191a',
         fill: '#ffffff',
         radius: v.id === villageId ? 10 : 8,
-        label: `${v.name}: nearest hospital or PHC ${fmtNum(v.nearest, 1)} km${v.gap ? ' (gap)' : ''}`,
+        label: t('vlg.marker', { village: v.name, km: fmtNum(v.nearest, 1), gap: v.gap ? t('vlg.gap') : '' }),
       })),
     ],
-    [care, villageId] // eslint-disable-line react-hooks/exhaustive-deps
+    [care, villageId, lang] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
-  if (src.status === 'loading') return <p className="muted">Loading facilities</p>;
-  if (src.status === 'error') return <p className="error">Could not load the facility list ({src.message}).</p>;
+  if (src.status === 'loading') return <p className="muted">{t('vlg.loading')}</p>;
+  if (src.status === 'error') return <div className="panel stack"><p className="error" role="alert">{t('vlg.failed')}</p><button type="button" className="btn" onClick={src.retry}>{t('health.retry')}</button></div>;
   const mine = villages.find((v) => v.id === villageId);
 
   return (
     <div className="stack tone-village">
-      <div className="row"><VillagePicker value={villageId} onChange={setVillageId} /></div>
+      <div className="row"><VillagePicker value={villageId} onChange={setVillageId} label={t('vlg.village')} /></div>
       <div className="stats">
-        <div className="stat"><div className="value tone num">{fmtNum(mine.nearest, 1)} km</div><span className="label small muted">{village.name} to the nearest hospital or PHC</span></div>
-        <div className="stat"><div className="value num">{gaps.length} of {villages.length}</div><span className="label small muted">Villages with none within {GAP_KM} km</span></div>
+        <div className="stat"><div className="value tone num">{fmtNum(mine.nearest, 1)} km</div><span className="label small muted">{t('vlg.nearestLabel', { village: village.name })}</span></div>
+        <div className="stat"><div className="value num">{t('vlg.count', { n: gaps.length, total: villages.length })}</div><span className="label small muted">{t('vlg.noneWithin', { km: GAP_KM })}</span></div>
       </div>
-      <MapView points={points} frame={VILLAGES} focus={village} label="Map of hospitals, PHCs and villages" />
+      <MapView points={points} frame={VILLAGES} focus={village} label={t('vlg.mapLabel')} />
       <div className="legend">
-        <span><i style={{ background: TYPE_COLOR.Hospital }} /> Hospital</span>
-        <span><i style={{ background: TYPE_COLOR.PHC }} /> PHC</span>
-        <span><i style={{ background: '#fff', border: '2px solid #17191a' }} /> Village</span>
-        <span><i style={{ background: '#fff', border: '2px solid #c62828' }} /> Village with no hospital or PHC within {GAP_KM} km</span>
+        <span><i style={{ background: TYPE_COLOR.Hospital }} /> {t('vlg.hospital')}</span>
+        <span><i style={{ background: TYPE_COLOR.PHC }} /> {t('vlg.phc')}</span>
+        <span><i style={{ background: '#fff', border: '2px solid #17191a' }} /> {t('vlg.village')}</span>
+        <span><i style={{ background: '#fff', border: '2px solid #c62828' }} /> {t('vlg.gapVillage', { km: GAP_KM })}</span>
       </div>
       <p className="small muted">
-        {gaps.length === 0 ? 'Every village in the list has a hospital or PHC within 15 km.' : `Gaps: ${gaps.map((g) => `${g.name} (${fmtNum(g.nearest, 0)} km)`).join(', ')}.`}{' '}
-        Facilities from OpenStreetMap, saved {fmtDate(src.data.fetchedAt)}; OpenStreetMap can miss small centres.
+        {gaps.length === 0 ? t('vlg.noGaps') : t('vlg.gaps', { villages: gaps.map((g) => `${g.name} (${fmtNum(g.nearest, 0)} km)`).join(', ') })}{' '}
+        {t('vlg.source', { date: new Date(src.data.fetchedAt).toLocaleDateString(`${lang}-IN`) })}
       </p>
     </div>
   );
@@ -71,12 +74,13 @@ export function VillageMap() {
 
 // ---------- Alerts (preferences + sample events) ----------
 const ALERT_TYPES = [
-  { code: 'weather', label: 'Weather' },
-  { code: 'prices', label: 'Prices' },
-  { code: 'deadlines', label: 'Scheme deadlines' },
+  { code: 'weather' },
+  { code: 'prices' },
+  { code: 'deadlines' },
 ];
 
 export function Alerts() {
+  const t = useT();
   const [villageId, setVillageId] = useVillage();
   const [prefs, setPrefs] = useStored('alerts.prefs', { weather: true, prices: true, deadlines: false });
 
@@ -84,24 +88,23 @@ export function Alerts() {
 
   return (
     <div className="stack tone-village">
-      <div className="row"><VillagePicker value={villageId} onChange={setVillageId} /></div>
+      <div className="row"><VillagePicker value={villageId} onChange={setVillageId} label={t('vlg.village')} /></div>
 
       <section className="panel stack">
-        <h2>Show alerts about</h2>
-        {ALERT_TYPES.map((t) => (
-          <label key={t.code} className="check">
-            <input type="checkbox" checked={!!prefs[t.code]} onChange={(e) => setPrefs({ ...prefs, [t.code]: e.target.checked })} />
-            {t.label}
+        <h2>{t('alerts.show')}</h2>
+        {ALERT_TYPES.map((type) => (
+          <label key={type.code} className="check">
+            <input type="checkbox" checked={!!prefs[type.code]} onChange={(e) => setPrefs({ ...prefs, [type.code]: e.target.checked })} />
+            {t(`alerts.${type.code}`)}
           </label>
         ))}
       </section>
 
       <div className="panel">
-        {feed.length === 0 && <p className="muted">No alerts for the types you chose.</p>}
-        {feed.length > 0 && <ul className="list">{feed.map((e) => <li key={e.id}>{e.text}</li>)}</ul>}
+        {feed.length === 0 && <p className="muted">{t('alerts.empty')}</p>}
+        {feed.length > 0 && <ul className="list">{feed.map((e) => <li key={e.id}>{t(`alerts.${e.id}`)}</li>)}</ul>}
         <p className="small muted" style={{ marginTop: 12 }}>
-          A sample feed shown inside the app only. No notifications are sent to your phone, and nothing appears when the
-          app is closed. Real alerts need a live data feed and push delivery, which are not built yet.
+          {t('alerts.sample')}
         </p>
       </div>
     </div>
@@ -110,9 +113,9 @@ export function Alerts() {
 
 // ---------- Dues ledger: to get, to give, loan ----------
 const KINDS = [
-  { code: 'get', label: 'To get', hint: 'Someone owes you', paid: 'Received', Icon: ArrowDownLeft, cls: 'result-ok' },
-  { code: 'give', label: 'To give', hint: 'You owe someone', paid: 'Paid', Icon: ArrowUpRight, cls: 'result-bad' },
-  { code: 'loan', label: 'Loan', hint: 'A loan you are repaying', paid: 'Paid', Icon: Landmark, cls: 'result-warn' },
+  { code: 'get', Icon: ArrowDownLeft, cls: 'result-ok' },
+  { code: 'give', Icon: ArrowUpRight, cls: 'result-bad' },
+  { code: 'loan', Icon: Landmark, cls: 'result-warn' },
 ];
 const kindOf = (code) => KINDS.find((k) => k.code === code) || KINDS[0];
 
@@ -120,6 +123,11 @@ const kindOf = (code) => KINDS.find((k) => k.code === code) || KINDS[0];
 const OLD_KIND = { 'Buyer payment': 'get', 'Benefit payment': 'get', 'Loan instalment': 'loan' };
 
 export function DuesLedger() {
+  const t = useT();
+  const { lang } = useLang();
+  const fmtMoney = (n) => new Intl.NumberFormat(`${lang}-IN`, { style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(n);
+  const cents = (n) => Math.round(n * 100) / 100;
+  const date = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString(`${lang}-IN`, { day: 'numeric', month: 'short', year: 'numeric' });
   const [stored, setItems] = useStored('dues.items', []);
   const items = stored.map((i) => (OLD_KIND[i.kind] ? { ...i, kind: OLD_KIND[i.kind] } : i));
   const [kind, setKind] = useState('get');
@@ -128,68 +136,73 @@ export function DuesLedger() {
   const [due, setDue] = useState('');
   const [partial, setPartial] = useState({});
   const [payNote, setPayNote] = useState('');
-  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 
   function add(e) {
     e.preventDefault();
     const amt = Number(amount);
-    if (!name.trim() || !(amt > 0)) return;
-    setItems([...items, { id: Date.now(), name: name.trim(), kind, amount: amt, paid: 0, due }]);
+    if (!name.trim() || !Number.isFinite(amt) || !(amt > 0)) return;
+    if (!setItems((current) => [...current, { id: newRecordId(), name: name.trim(), kind, amount: amt, paid: 0, due }])) return;
     setName(''); setAmount(''); setDue('');
   }
 
   function pay(id) {
     const amt = Number(partial[id]);
-    if (!(amt > 0)) return;
-    const item = items.find((i) => i.id === id);
-    const left = item.amount - item.paid;
-    const recorded = Math.min(amt, left);
-    setItems(items.map((i) => (i.id === id ? { ...i, paid: i.paid + recorded } : i)));
+    if (!Number.isFinite(amt) || !(amt > 0)) return;
+    let payment;
+    if (!setItems((current) => current.map((item) => {
+      if (item.id !== id) return item;
+      const left = Math.max(0, cents(item.amount - item.paid));
+      const recorded = Math.min(amt, left);
+      payment = { item, left, recorded };
+      return { ...item, paid: cents(item.paid + recorded) };
+    })) || !payment) return;
+    const { item, left, recorded } = payment;
     setPartial({ ...partial, [id]: '' });
-    const verb = kindOf(item.kind).paid.toLowerCase();
+    const verb = t((OLD_KIND[item.kind] || item.kind) === 'get' ? 'ledger.received' : 'ledger.paid');
     setPayNote(
       amt > left
-        ? `Recorded ₹${fmtNum(recorded)} ${verb} for ${item.name}. The extra ₹${fmtNum(amt - left)} was more than the amount left, so it was not recorded.`
-        : `Recorded ₹${fmtNum(recorded)} ${verb} for ${item.name}. ₹${fmtNum(left - recorded)} left.`
+        ? t('ledger.extraNote', { recorded: fmtNum(recorded, 2), verb, name: item.name, extra: fmtNum(amt - left, 2) })
+        : t('ledger.payNote', { recorded: fmtNum(recorded, 2), verb, name: item.name, left: fmtNum(left - recorded, 2) })
     );
   }
 
-  const remaining = (i) => i.amount - i.paid;
+  const remaining = (i) => cents(i.amount - i.paid);
   const total = (code) => items.filter((i) => i.kind === code).reduce((s, i) => s + remaining(i), 0);
   const late = items.filter((i) => remaining(i) > 0 && i.due && i.due < today);
-  const k = kindOf(kind);
 
   return (
     <div className="stack tone-village">
       <div className="stats">
-        <div className="stat"><div className="value num result-ok">{fmtInr(total('get'))}</div><span className="label small muted">To get</span></div>
-        <div className="stat"><div className="value num result-bad">{fmtInr(total('give'))}</div><span className="label small muted">To give</span></div>
-        <div className="stat"><div className="value num result-warn">{fmtInr(total('loan'))}</div><span className="label small muted">Loan left</span></div>
-        <div className="stat"><div className="value num">{late.length}</div><span className="label small muted">Past due date</span></div>
+        <div className="stat"><div className="value num result-ok">{fmtMoney(total('get'))}</div><span className="label small muted">{t('ledger.get')}</span></div>
+        <div className="stat"><div className="value num result-bad">{fmtMoney(total('give'))}</div><span className="label small muted">{t('ledger.give')}</span></div>
+        <div className="stat"><div className="value num result-warn">{fmtMoney(total('loan'))}</div><span className="label small muted">{t('ledger.loanLeft')}</span></div>
+        <div className="stat"><div className="value num">{late.length}</div><span className="label small muted">{t('ledger.lateCount')}</span></div>
       </div>
 
       <section className="panel stack">
-        <h2>Add an entry</h2>
-        <div className="segmented" role="group" aria-label="Type">
+        <h2>{t('ledger.addEntry')}</h2>
+        <div className="segmented" role="group" aria-label={t('ledger.type')}>
           {KINDS.map((x) => (
-            <button key={x.code} type="button" aria-pressed={kind === x.code} onClick={() => setKind(x.code)}>{x.label}</button>
+            <button key={x.code} type="button" aria-pressed={kind === x.code} onClick={() => setKind(x.code)}>{t(`ledger.${x.code}`)}</button>
           ))}
         </div>
-        <p className="small muted">{k.hint}.</p>
+        <p className="small muted">{t(`ledger.${kind}Hint`)}</p>
         <form className="row" onSubmit={add}>
-          <div className="field"><label htmlFor="dn">{kind === 'loan' ? 'Bank or lender' : 'Name'}</label><input id="dn" type="text" value={name} onChange={(e) => setName(e.target.value)} /></div>
-          <div className="field"><label htmlFor="da">Amount, ₹</label><input id="da" type="number" min="0" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
-          <div className="field"><label htmlFor="dd">Due date</label><input id="dd" type="date" value={due} onChange={(e) => setDue(e.target.value)} /></div>
-          <button className="btn primary" type="submit" disabled={!name.trim() || !(Number(amount) > 0)}>Add</button>
+          <div className="field"><label htmlFor="dn">{t(kind === 'loan' ? 'ledger.lender' : 'ledger.name')}</label><input id="dn" type="text" value={name} onChange={(e) => setName(e.target.value)} /></div>
+          <div className="field"><label htmlFor="da">{t('ledger.amount')}</label><input id="da" type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
+          <div className="field"><label htmlFor="dd">{t('ledger.dueDate')}</label><input id="dd" type="date" value={due} onChange={(e) => setDue(e.target.value)} /></div>
+          <button className="btn primary" type="submit" disabled={!name.trim() || !(Number(amount) > 0)}>{t('ledger.add')}</button>
         </form>
       </section>
 
       {payNote && <p className="note" aria-live="polite">{payNote}</p>}
-      {items.length === 0 && <p className="muted">No entries yet.</p>}
+      {items.length === 0 && <p className="muted">{t('ledger.empty')}</p>}
       {items.length > 0 && (
         <div className="panel">
           <table className="table">
-            <thead><tr><th>Entry</th><th className="num">Left, ₹</th><th>Record payment</th></tr></thead>
+            <thead><tr><th>{t('ledger.entry')}</th><th className="num">{t('ledger.left')}</th><th>{t('ledger.recordPayment')}</th></tr></thead>
             <tbody>
               {items.map((i) => {
                 const kk = kindOf(i.kind);
@@ -201,21 +214,21 @@ export function DuesLedger() {
                         <kk.Icon {...ICON_PROPS} className={kk.cls} />
                         {i.name}
                       </span>
-                      <span className="meta">{kk.label}. ₹{fmtNum(i.paid)} of ₹{fmtNum(i.amount)} {kk.paid.toLowerCase()}.</span>
+                      <span className="meta">{t('ledger.progress', { kind: t(`ledger.${i.kind}`), paid: fmtNum(i.paid, 2), amount: fmtNum(i.amount, 2), verb: t(i.kind === 'get' ? 'ledger.received' : 'ledger.paid') })}</span>
                       <span className="meta">
-                        {i.due ? `Due ${fmtDate(i.due)}` : 'No due date'}
-                        {isLate && <span className="result-bad"> Late</span>}
+                        {i.due ? t('ledger.due', { date: date(i.due) }) : t('ledger.noDue')}
+                        {isLate && <span className="result-bad"> {t('ledger.late')}</span>}
                       </span>
                     </td>
-                    <td className="num strong">{fmtNum(remaining(i))}</td>
+                    <td className="num strong">{fmtNum(remaining(i), 2)}</td>
                     <td>
                       {remaining(i) > 0 ? (
                         <form className="row" onSubmit={(e) => { e.preventDefault(); pay(i.id); }} style={{ flexWrap: 'nowrap' }}>
-                          <input type="number" min="1" aria-label={`Amount ${kk.paid.toLowerCase()} for ${i.name}`} value={partial[i.id] || ''} onChange={(e) => setPartial({ ...partial, [i.id]: e.target.value })} style={{ width: 90 }} />
-                          <button className="btn" type="submit">{kk.paid}</button>
+                          <input type="number" min="0.01" step="0.01" placeholder="₹" aria-label={t('ledger.paymentLabel', { verb: t(i.kind === 'get' ? 'ledger.received' : 'ledger.paid'), name: i.name })} value={partial[i.id] || ''} onChange={(e) => setPartial({ ...partial, [i.id]: e.target.value })} style={{ width: 90 }} />
+                          <button className="btn" type="submit">{t(i.kind === 'get' ? 'ledger.received' : 'ledger.paid')}</button>
                         </form>
                       ) : (
-                        <span className="result-ok">Settled</span>
+                        <span className="result-ok">{t('ledger.settled')}</span>
                       )}
                     </td>
                   </tr>
@@ -225,7 +238,7 @@ export function DuesLedger() {
           </table>
         </div>
       )}
-      <p className="small muted">Entries stay in this browser. Late means the due date is before today.</p>
+      <p className="small muted">{t('ledger.hint')}</p>
     </div>
   );
 }

@@ -1,13 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic, Send, Volume2, ArrowRight, RotateCcw } from 'lucide-react';
-import { REPLY_MODES, languageFor, speechSynthesisSupported, hasVoiceFor, speakSmart } from '../speech.js';
+import { Mic, Send, Volume2, ArrowRight, RotateCcw, Wheat, HandHeart, Files } from 'lucide-react';
+import { REPLY_MODES, languageFor, speechSynthesisSupported, hasVoiceFor, speakSmart, stopSpeaking } from '../speech.js';
 import { useStored, writeStored } from '../lib/storage.js';
 import { useLang, useT } from '../lib/i18n.js';
 import { useDictation, ListeningBar } from '../components/Dictation.jsx';
-import { ICON_PROPS } from '../components/icons.js';
+import { FEATURE_ICONS, ICON_PROPS } from '../components/icons.js';
 import { postJSON } from '../lib/api.js';
 
 const HISTORY_TURNS = 6; // the last few messages go to the server so follow-ups make sense
+
+function revealQuestion(input) {
+  if (!input || document.activeElement !== input) return;
+  const rect = input.getBoundingClientRect();
+  const header = document.querySelector('.phone-nav')?.getBoundingClientRect();
+  const footer = document.querySelector('.bottom-nav')?.getBoundingClientRect();
+  const top = header?.height ? Math.max(8, header.bottom + 8) : 8;
+  const bottom = footer?.height ? footer.top - 8 : innerHeight - 8;
+  if (rect.top >= top && rect.bottom <= bottom) return;
+  // The real space between the bars can be much smaller than the CSS scroll
+  // padding at enlarged text sizes, especially with a phone in landscape.
+  const targetTop = top + Math.max(0, (bottom - top - rect.height) / 2);
+  window.scrollBy(0, rect.top - targetTop);
+}
 
 // Words that point to a tool. Checked against the question and the answer.
 const CROP_WORDS = {
@@ -58,6 +72,11 @@ export default function VoiceAssistant({ go }) {
   const [voiceMissing, setVoiceMissing] = useState(false);
   const abortRef = useRef(null);
   const logRef = useRef(null);
+  const questionRef = useRef(null);
+  const sendRef = useRef(null);
+  const focusContextRef = useRef(null);
+  const pendingFocusRef = useRef(null);
+  const pendingQuestionRef = useRef('');
 
   const current = languageFor(lang);
   const canSpeak = speechSynthesisSupported();
@@ -75,37 +94,103 @@ export default function VoiceAssistant({ go }) {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [messages, busy, dictation.interim]);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => {
+    const moved = (event) => {
+      const context = focusContextRef.current;
+      // Disabling Send may blur it to BODY. A deliberate focus change elsewhere
+      // takes precedence over returning to the composer when the request finishes.
+      if (context && event.target !== document.body && event.target !== questionRef.current && event.target !== sendRef.current) context.eligible = false;
+    };
+    document.addEventListener('focusin', moved);
+    return () => document.removeEventListener('focusin', moved);
+  }, []);
+
+  useEffect(() => {
+    if (busy) {
+      if (focusContextRef.current?.eligible) revealQuestion(questionRef.current);
+      return;
+    }
+    const context = pendingFocusRef.current;
+    pendingFocusRef.current = null;
+    if (context?.eligible && document.activeElement === document.body) questionRef.current?.focus({ preventScroll: true });
+    if (context?.eligible) revealQuestion(questionRef.current);
+  }, [busy, messages]);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    stopSpeaking();
+  }, []);
 
   async function ask(question) {
     const text = question.trim();
-    if (!text || busy) return;
+    if (!text || abortRef.current) return;
     setError('');
     setBusy(true);
     const ctrl = new AbortController();
     abortRef.current = ctrl;
+    const focusContext = { eligible: document.activeElement === questionRef.current || document.activeElement === sendRef.current };
+    focusContextRef.current = focusContext;
+    pendingQuestionRef.current = text;
     const history = messages.slice(-HISTORY_TURNS).map((m) => ({ role: m.role, text: m.text }));
     setMessages((m) => [...m, { role: 'user', text, lang: current.code }]);
     setDraft('');
     try {
       const data = await postJSON('/api/ask', { question: text, lang: current.code, history }, { signal: ctrl.signal });
+      if (ctrl.signal.aborted || abortRef.current !== ctrl) return;
       const unavailable = data.mode === 'demo';
       const reply = unavailable ? t('voice.unavailable') : data.answer;
       const actions = actionsFor(unavailable ? text : `${text} ${data.answer}`);
       setMessages((m) => [...m, { role: 'assistant', text: reply, lang: current.code, mode: data.mode, actions }]);
       if (replyMode === 'voice' && data.mode !== 'demo') {
-        speakSmart(data.answer, current.code).catch((e) => setError(t('voice.speechFailed', { msg: e.message })));
+        readReply(data.answer, current.code);
       }
     } catch (err) {
-      if (err.name !== 'AbortError') {
+      if (!ctrl.signal.aborted && abortRef.current === ctrl && err.name !== 'AbortError') {
         setError(err.kind === 'network' ? t('voice.noServer') : err.kind === 'limit' ? t('voice.limit') : t('voice.failed', { msg: err.message }));
         setDraft(text);
         setMessages((m) => m.slice(0, -1));
       }
     } finally {
-      setBusy(false);
-      abortRef.current = null;
+      if (abortRef.current === ctrl) {
+        pendingFocusRef.current = focusContext;
+        focusContextRef.current = null;
+        setBusy(false);
+        abortRef.current = null;
+      }
     }
+  }
+
+  function newChat() {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    focusContextRef.current = null;
+    pendingQuestionRef.current = '';
+    pendingFocusRef.current = { eligible: true };
+    stopSpeaking();
+    setMessages([]);
+    setDraft('');
+    setError('');
+    setBusy(false);
+    questionRef.current?.focus({ preventScroll: true });
+  }
+
+  function cancelAsk() {
+    if (!abortRef.current) return;
+    abortRef.current.abort();
+    abortRef.current = null;
+    focusContextRef.current = null;
+    pendingFocusRef.current = { eligible: true };
+    setBusy(false);
+    setDraft(pendingQuestionRef.current);
+    setMessages((items) => items.at(-1)?.role === 'user' ? items.slice(0, -1) : items);
+    questionRef.current?.focus({ preventScroll: true });
+  }
+
+  function readReply(text, language) {
+    const report = (error) => {
+      if (error.name !== 'AbortError') setError(t('voice.speechFailed', { msg: error.message }));
+    };
+    speakSmart(text, language, { onError: report }).catch(report);
   }
 
   function openTool(a) {
@@ -116,9 +201,10 @@ export default function VoiceAssistant({ go }) {
   const empty = messages.length === 0;
 
   return (
-    <section className="stack tone-voice">
+    <div className="voice-workspace stack">
+    <section className="assistant-panel stack tone-voice">
       {!dictation.supported && <p className="note">{t('voice.noMic')}</p>}
-      {(error || dictation.error) && <p className="error">{error || dictation.error}</p>}
+      <p id="voice-error" className={error || dictation.error ? 'error' : 'sr-only'} role="alert" aria-atomic="true">{error || dictation.error}</p>
 
       {empty && !dictation.listening && (
         <>
@@ -129,12 +215,14 @@ export default function VoiceAssistant({ go }) {
           )}
           <div className="stack" style={{ gap: 8 }}>
             <span className="label">{t('voice.tryAsking')}</span>
-            <div className="chips">
-              {['voice.ex1', 'voice.ex2', 'voice.ex3'].map((k) => (
-                <button key={k} type="button" className="chip" onClick={() => ask(t(k))} disabled={busy} lang={current.code}>
-                  {t(k)}
+            <div className="prompt-grid">
+              {['voice.ex1', 'voice.ex2', 'voice.ex3'].map((k, index) => {
+                const Icon = [Wheat, HandHeart, Files][index];
+                return <button key={k} type="button" className="chip prompt-card" onClick={() => ask(t(k))} disabled={busy} lang={current.code}>
+                  <Icon size={21} strokeWidth={1.6} aria-hidden="true" />
+                  <span>{t(k)}</span>
                 </button>
-              ))}
+              })}
             </div>
           </div>
         </>
@@ -150,7 +238,7 @@ export default function VoiceAssistant({ go }) {
                   <span className="meta">
                     {m.mode === 'demo' ? t('voice.demo') : t('voice.fromModel')}
                     {m.mode !== 'demo' && (
-                      <button type="button" className="btn ghost small" style={{ minHeight: 24, padding: '0 6px', marginLeft: 8 }} onClick={() => speakSmart(m.text, m.lang).catch((e) => setError(`${e.message}.`))}>
+                      <button type="button" className="btn ghost small" style={{ padding: '0 6px', marginLeft: 8 }} onClick={() => readReply(m.text, m.lang)}>
                         <Volume2 size={14} aria-hidden="true" /> {t('voice.play')}
                       </button>
                     )}
@@ -171,7 +259,7 @@ export default function VoiceAssistant({ go }) {
           {dictation.interim && <div className="bubble interim" lang={current.code}>{dictation.interim}</div>}
           {busy && (
             <div className="bubble assistant muted">
-              {t('voice.answering')} <button className="btn ghost small" type="button" onClick={() => { abortRef.current?.abort(); setBusy(false); }}>{t('voice.stop')}</button>
+              {t('voice.answering')} <button className="btn ghost small" type="button" onClick={cancelAsk}>{t('voice.stop')}</button>
             </div>
           )}
         </div>
@@ -179,7 +267,7 @@ export default function VoiceAssistant({ go }) {
 
       <ListeningBar dictation={dictation} langLabel={current.label} />
 
-      <form className="composer" onSubmit={(e) => { e.preventDefault(); ask(draft); }}>
+      <form className="composer" aria-busy={busy} onSubmit={(e) => { e.preventDefault(); ask(draft); }}>
         {!empty && dictation.supported && !dictation.listening && (
           <button type="button" className="btn" onClick={dictation.start} disabled={busy}>
             <Mic {...ICON_PROPS} /> {t('voice.speakAgain')}
@@ -188,16 +276,18 @@ export default function VoiceAssistant({ go }) {
         <label htmlFor="question" className="sr-only">{t('voice.question')}</label>
         <input
           id="question"
+          ref={questionRef}
           type="text"
           className="lg"
           lang={current.bcp47}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          disabled={busy}
+          readOnly={busy}
+          aria-describedby={error || dictation.error ? 'voice-error' : undefined}
           aria-label={t('voice.question')}
           placeholder={t('voice.orType')}
         />
-        <button type="submit" className="btn primary" disabled={busy || !draft.trim()}>
+        <button ref={sendRef} type="submit" className="btn primary" disabled={busy || !draft.trim()}>
           <Send {...ICON_PROPS} /> {t('voice.send')}
         </button>
       </form>
@@ -212,12 +302,22 @@ export default function VoiceAssistant({ go }) {
           </div>
         </div>
         {!empty && (
-          <button type="button" className="btn ghost" onClick={() => { setMessages([]); setError(''); }}>
+          <button type="button" className="btn ghost" onClick={newChat}>
             <RotateCcw {...ICON_PROPS} /> {t('voice.newChat')}
           </button>
         )}
       </div>
       {replyMode === 'voice' && voiceMissing && <p className="small muted">{t('voice.geminiVoice', { lang: current.label })}</p>}
     </section>
+    {empty && <nav className="quick-tools" aria-label={t('voice.explore')}>
+      {['sell', 'weather', 'land'].map((id) => {
+        const Icon = FEATURE_ICONS[id];
+        return <button className="quick-tool" type="button" key={id} onClick={() => go?.(id)}>
+          <span className="quick-tool-icon"><Icon size={22} strokeWidth={1.6} aria-hidden="true" /></span>
+          <span><strong>{t(`tool.${id}`)}</strong><span className="quick-tool-summary">{t(`tool.${id}.s`)}</span></span>
+        </button>;
+      })}
+    </nav>}
+    </div>
   );
 }

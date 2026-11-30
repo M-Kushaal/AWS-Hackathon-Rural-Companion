@@ -1,23 +1,28 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { useT } from '../lib/i18n.js';
 
 // A Leaflet map that behaves like a laptop trackpad expects:
 // pinch (ctrl + wheel) zooms around the pointer, two-finger swipe pans. Touch screens keep
 // Leaflet's own pinch and drag. Points: { id, lat, lon, color, fill, radius, label }.
 // `frame` (optional) is the subset of points the first view should fit; defaults to all points.
 export default function MapView({ points, frame, focus, height = 420, label = 'Map' }) {
+  const t = useT();
   const elRef = useRef(null);
   const mapRef = useRef(null);
   const framed = useRef(false);
+  const [tilesFailed, setTilesFailed] = useState(false);
 
   useEffect(() => {
     const el = elRef.current;
     const map = L.map(el, { scrollWheelZoom: false, zoomSnap: 0.25, zoomDelta: 0.5 }); // SVG markers: callers cap the count
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 18,
       attribution: '© OpenStreetMap contributors',
-    }).addTo(map);
+    }).on('tileerror', () => setTilesFailed(true)).addTo(map);
+    const retryTiles = () => { setTilesFailed(false); tiles.redraw(); };
+    window.addEventListener('online', retryTiles);
 
     const onWheel = (e) => {
       e.preventDefault();
@@ -34,6 +39,7 @@ export default function MapView({ points, frame, focus, height = 420, label = 'M
 
     return () => {
       el.removeEventListener('wheel', onWheel);
+      window.removeEventListener('online', retryTiles);
       map.remove();
       mapRef.current = null;
       framed.current = false;
@@ -43,17 +49,19 @@ export default function MapView({ points, frame, focus, height = 420, label = 'M
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !points.length) return;
-    const layers = points.map((p) =>
-      L.circleMarker([p.lat, p.lon], {
+    const layers = points.map((p) => {
+      const tooltip = document.createElement('span');
+      tooltip.textContent = p.label;
+      return L.circleMarker([p.lat, p.lon], {
         radius: p.radius || 7,
         color: p.color || '#2e6b40',
         fillColor: p.fill || p.color || '#2e6b40',
         fillOpacity: p.fill ? 1 : 0.85,
         weight: 2,
       })
-        .bindTooltip(p.label)
-        .addTo(map)
-    );
+        .bindTooltip(tooltip)
+        .addTo(map);
+    });
     if (!framed.current) {
       const fit = frame && frame.length ? frame : points;
       map.fitBounds(L.latLngBounds(fit.map((p) => [p.lat, p.lon])), { padding: [40, 40], maxZoom: 12 });
@@ -77,8 +85,9 @@ export default function MapView({ points, frame, focus, height = 420, label = 'M
   return (
     <div>
       <div ref={elRef} className="map" style={{ height }} role="region" aria-label={label} />
+      {tilesFailed && <p className="notice" role="status" style={{ marginTop: 8 }}>{t('map.unavailable')}</p>}
       <p className="small muted" style={{ marginTop: 8 }}>
-        Pinch to zoom, swipe with two fingers to move. On a phone, pinch and drag.
+        {t('map.instructions')}
       </p>
     </div>
   );

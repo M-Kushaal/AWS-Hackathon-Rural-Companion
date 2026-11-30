@@ -7,23 +7,47 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const TABLE = process.env.SNAPSHOT_TABLE;
-const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '.cache');
+const dir = process.env.SNAPSHOT_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '.cache');
 const fileFor = (state) => path.join(dir, `mandi-${state.toLowerCase().replace(/[^a-z]+/g, '-')}.json`);
 
 let ddb; // created on first use, only on AWS
 async function table() {
   if (!ddb) {
-    const { DynamoDBClient, GetItemCommand, PutItemCommand } = await import('@aws-sdk/client-dynamodb');
-    ddb = { client: new DynamoDBClient({}), GetItemCommand, PutItemCommand };
+    const { DynamoDBClient, GetItemCommand, PutItemCommand, UpdateItemCommand } = await import('@aws-sdk/client-dynamodb');
+    ddb = { client: new DynamoDBClient({}), GetItemCommand, PutItemCommand, UpdateItemCommand };
   }
   return ddb;
+}
+
+export async function takeAiRequestSlot(limit) {
+  const minute = Math.floor(Date.now() / 60_000);
+  const { client, UpdateItemCommand } = await table();
+  try {
+    await client.send(new UpdateItemCommand({
+      TableName: TABLE,
+      Key: { pk: { S: `ai-limit#${minute}` } },
+      UpdateExpression: 'SET expiresAt = :expires ADD #count :one',
+      ConditionExpression: 'attribute_not_exists(#count) OR #count < :limit',
+      ExpressionAttributeNames: { '#count': 'requestCount' },
+      ExpressionAttributeValues: {
+        ':expires': { N: String((minute + 60) * 60) },
+        ':one': { N: '1' },
+        ':limit': { N: String(limit) },
+      },
+    }), { abortSignal: AbortSignal.timeout(3_000) });
+    return true;
+  } catch (err) {
+    if (err.name === 'ConditionalCheckFailedException') return false;
+    console.error('Could not check shared AI request limit', err.name);
+    throw Object.assign(new Error('AI is temporarily unavailable. Try again shortly'), { status: 503 });
+  }
 }
 
 export async function loadSnapshot(state) {
   try {
     if (TABLE) {
       const { client, GetItemCommand } = await table();
-      const out = await client.send(new GetItemCommand({ TableName: TABLE, Key: { pk: { S: `mandi#${state}` } } }));
+      const out = await client.send(new GetItemCommand({ TableName: TABLE, Key: { pk: { S: `mandi#${state}` } } }), { abortSignal: AbortSignal.timeout(3_000) });
       if (!out.Item?.data?.B) return null;
       return JSON.parse(zlib.gunzipSync(Buffer.from(out.Item.data.B)).toString('utf8'));
     }
@@ -46,7 +70,8 @@ export async function saveSnapshot(state, snapshot) {
             savedAt: { S: new Date().toISOString() },
             data: { B: zlib.gzipSync(JSON.stringify(snapshot)) },
           },
-        })
+        }),
+        { abortSignal: AbortSignal.timeout(3_000) }
       );
       return;
     }

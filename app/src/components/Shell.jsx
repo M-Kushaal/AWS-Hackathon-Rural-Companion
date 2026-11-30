@@ -30,10 +30,11 @@ export function useVillage() {
   return useStored('village', 'lasalgaon');
 }
 
-export function VillagePicker({ value, onChange, label = 'Village', id = 'village' }) {
+export function VillagePicker({ value, onChange, label, id = 'village' }) {
+  const t = useT();
   return (
     <div className="field">
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id}>{label || t('common.village')}</label>
       <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
         {VILLAGES.map((v) => (
           <option key={v.id} value={v.id}>

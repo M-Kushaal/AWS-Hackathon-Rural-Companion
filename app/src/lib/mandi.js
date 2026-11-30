@@ -5,7 +5,10 @@ export const STATES = ['Maharashtra', 'Gujarat', 'Karnataka', 'Madhya Pradesh', 
 // AGMARKNET dates arrive as dd/mm/yyyy.
 export function parseArrival(s) {
   const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(s || '').trim());
-  return m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])) : new Date(s);
+  if (!m) return new Date(NaN);
+  const date = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  return date.getFullYear() === Number(m[3]) && date.getMonth() === Number(m[2]) - 1 && date.getDate() === Number(m[1])
+    ? date : new Date(NaN);
 }
 
 export const fmtArrival = (s) =>
@@ -21,12 +24,19 @@ export function median(nums) {
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
-// One fetch per state per page load, shared by every tab that needs prices.
-const pending = new Map();
-
-function loadState(state) {
-  if (!pending.has(state)) {
-    const p = fetch(`/api/mandi?state=${encodeURIComponent(state)}`)
+// Share in-flight work, but never pin a successful response for the lifetime of the page.
+// The server has its own 30-minute source cache; the browser must eventually ask it again.
+export function createMandiLoader({ fetcher = (...args) => fetch(...args), now = () => Date.now(), maxAgeMs = 5 * 60_000, retryAgeMs = 30_000 } = {}) {
+  const cache = new Map();
+  return function loadState(state, { force = false } = {}) {
+    const cached = cache.get(state);
+    if (cached?.inFlight) return cached.inFlight;
+    if (!force && cached?.result && now() - cached.at < (cached.result.status === 'live' ? maxAgeMs : retryAgeMs)) {
+      return Promise.resolve(cached.result);
+    }
+    const entry = {};
+    cache.set(state, entry);
+    const request = Promise.resolve().then(() => fetcher(`/api/mandi?state=${encodeURIComponent(state)}`))
       .then(async (r) => {
         const data = await r.json();
         if (!r.ok) throw new Error(data.error || `Request failed (${r.status})`);
@@ -35,28 +45,62 @@ function loadState(state) {
       .then(({ data, cached }) => {
         if (data.mode === 'empty') return { status: 'empty', data };
         if (data.mode !== 'live') return { status: 'sample', data };
+        // Older offline snapshots may predate the server's validation. Never let malformed dates
+        // reach the mandi grouping, where an empty latest-day group would crash the screen.
+        if (!Array.isArray(data.records)) throw new Error('The saved price report is invalid');
+        data.records = data.records.filter((row) => row && typeof row.commodity === 'string' &&
+          typeof row.market === 'string' && typeof row.district === 'string' &&
+          Number.isFinite(row.modal_price) && row.modal_price > 0 && Number.isFinite(parseArrival(row.arrival_date).getTime()));
+        if (!data.records.length) return { status: 'empty', data };
         return { status: 'live', data, stale: Boolean(data.stale), cached };
       })
+      .then((result) => {
+        entry.result = result;
+        entry.at = now();
+        return result;
+      })
       .catch((err) => {
-        pending.delete(state); // allow a retry on the next visit
+        cache.delete(state); // allow an immediate retry rather than caching failures
         return { status: 'error', message: err.message };
-      });
-    pending.set(state, p);
-  }
-  return pending.get(state);
+      })
+      .finally(() => { entry.inFlight = null; });
+    entry.inFlight = request;
+    return request;
+  };
 }
+
+const loadState = createMandiLoader();
 
 export function useLiveMandi(state = 'Maharashtra') {
   const [result, setResult] = useState({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let alive = true;
     setResult({ status: 'loading' });
-    loadState(state).then((s) => alive && setResult(s));
+    const refresh = (force = false) => loadState(state, { force }).then((s) => alive && setResult(s));
+    refresh(attempt > 0);
+    const visible = () => document.visibilityState !== 'hidden';
+    const onReturn = () => { if (visible() && navigator.onLine !== false) refresh(true); };
+    // Publish connectivity changes even when prices themselves have not changed, so the
+    // source line immediately identifies the last known report as an offline copy.
+    const onOffline = () => setResult((current) => ({ ...current, offline: true }));
+    const poll = window.setInterval(() => {
+      if (visible() && navigator.onLine !== false) refresh();
+    }, 30_000);
+    window.addEventListener('focus', onReturn);
+    window.addEventListener('online', onReturn);
+    window.addEventListener('offline', onOffline);
+    document.addEventListener('visibilitychange', onReturn);
     return () => {
       alive = false;
+      window.clearInterval(poll);
+      window.removeEventListener('focus', onReturn);
+      window.removeEventListener('online', onReturn);
+      window.removeEventListener('offline', onOffline);
+      document.removeEventListener('visibilitychange', onReturn);
     };
-  }, [state]);
-  return result;
+  }, [state, attempt]);
+  return { ...result, retry: () => setAttempt((n) => n + 1) };
 }
 
 // Filter a live result to one crop and optional district. Splits out suspect per-kg rows.

@@ -3,9 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "synth": "cdk synth",
-    "deploy": "cdk deploy",
-    "destroy": "cdk destroy"
+    "test": "node --test tests/stack.test.mjs",
+    "test:package": "node tools/verify-package.mjs",
+    "synth": "npx --yes --package=aws-cdk@2.170.0 cdk synth",
+    "bootstrap": "npx --yes --package=aws-cdk@2.170.0 cdk bootstrap",
+    "deploy": "npx --yes --package=aws-cdk@2.170.0 cdk deploy",
+    "destroy": "npx --yes --package=aws-cdk@2.170.0 cdk destroy"
   },
   "dependencies": {
     "aws-cdk-lib": "2.170.0",

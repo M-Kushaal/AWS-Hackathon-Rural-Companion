@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { PanelLeftClose, PanelLeftOpen, Sprout, Phone, ChevronRight, TriangleAlert } from 'lucide-react';
+import { Component, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { PanelLeftClose, PanelLeftOpen, Sprout, Phone, ChevronRight, TriangleAlert, Sun, Moon, Monitor } from 'lucide-react';
 import { TASKS, DEMO_TOOLS, REDIRECTS, taskOf } from './features.js';
 import { readStored, writeStored, useStored, STORAGE_FAILED } from './lib/storage.js';
 import { LangContext, UI_LANGS, defaultLang, translate } from './lib/i18n.js';
@@ -7,34 +7,35 @@ import { FeatureHead } from './components/Shell.jsx';
 import { FEATURE_ICONS, TASK_ICONS, ICON_PROPS } from './components/icons.js';
 import ReadAloud from './components/ReadAloud.jsx';
 import VoiceAssistant from './features/Voice.jsx';
-import SellCrop from './features/Sell.jsx';
-import Saved from './features/Saved.jsx';
-import About from './features/About.jsx';
-import { Weather, PriceOutlook, CropPhoto } from './features/Agri.jsx';
-import { Facilities, Sos, Abha, HealthTrends } from './features/Health.jsx';
-import { LandCheck, Complaints, SchemeFinder, Tracker } from './features/Land.jsx';
-import { VillageMap, Alerts, DuesLedger } from './features/Village.jsx';
+
+const namedScreen = (load, name) => lazy(() => load().then((module) => ({ default: module[name] })));
 
 const SCREENS = {
   voice: VoiceAssistant,
-  sell: SellCrop,
-  weather: Weather,
-  'crop-photo': CropPhoto,
-  sos: Sos,
-  schemes: SchemeFinder,
-  complaints: Complaints,
-  land: LandCheck,
-  tracker: Tracker,
-  dues: DuesLedger,
-  saved: Saved,
-  'price-outlook': PriceOutlook,
-  facilities: Facilities,
-  'health-trends': HealthTrends,
-  twin: VillageMap,
-  alerts: Alerts,
-  abha: Abha,
-  about: About,
+  sell: lazy(() => import('./features/Sell.jsx')),
+  weather: namedScreen(() => import('./features/Agri.jsx'), 'Weather'),
+  'crop-photo': namedScreen(() => import('./features/Agri.jsx'), 'CropPhoto'),
+  sos: namedScreen(() => import('./features/Health.jsx'), 'Sos'),
+  schemes: namedScreen(() => import('./features/Land.jsx'), 'SchemeFinder'),
+  complaints: namedScreen(() => import('./features/Land.jsx'), 'Complaints'),
+  land: namedScreen(() => import('./features/Land.jsx'), 'LandCheck'),
+  tracker: namedScreen(() => import('./features/Land.jsx'), 'Tracker'),
+  dues: namedScreen(() => import('./features/Village.jsx'), 'DuesLedger'),
+  saved: lazy(() => import('./features/Saved.jsx')),
+  'price-outlook': namedScreen(() => import('./features/Agri.jsx'), 'PriceOutlook'),
+  facilities: namedScreen(() => import('./features/Health.jsx'), 'Facilities'),
+  'health-trends': namedScreen(() => import('./features/Health.jsx'), 'HealthTrends'),
+  twin: namedScreen(() => import('./features/Village.jsx'), 'VillageMap'),
+  alerts: namedScreen(() => import('./features/Village.jsx'), 'Alerts'),
+  abha: namedScreen(() => import('./features/Health.jsx'), 'Abha'),
+  about: lazy(() => import('./features/About.jsx')),
 };
+
+class ScreenBoundary extends Component {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
 
 const THEMES = ['auto', 'light', 'dark'];
 
@@ -58,18 +59,22 @@ function ToolButton({ id, active, collapsed, t, go }) {
 
 function toolFromHash() {
   let id = window.location.hash.replace('#', '').split('?')[0];
-  if (REDIRECTS[id]) id = REDIRECTS[id];
-  return SCREENS[id] ? id : 'voice';
+  if (Object.hasOwn(REDIRECTS, id)) id = REDIRECTS[id];
+  return Object.hasOwn(SCREENS, id) ? id : 'voice';
 }
 
 export default function App() {
   const [active, setActive] = useState(toolFromHash);
-  const [theme, setTheme] = useState(() => readStored('theme', 'auto'));
-  const [lang, setLang] = useStored('ui.lang', defaultLang());
+  const [theme, setTheme] = useState(() => {
+    const stored = readStored('theme', 'auto');
+    return THEMES.includes(stored) ? stored : 'auto';
+  });
+  const [lang, setLang] = useStored('ui.lang', defaultLang(), (value) => UI_LANGS.some((item) => item.code === value));
   const [collapsed, setCollapsed] = useStored('sidebar.collapsed', false);
   const [storageFailed, setStorageFailed] = useState(false);
   const lastInTask = useRef({});
   const mainRef = useRef(null);
+  const subnavRef = useRef(null);
   const t = (key, vars) => translate(lang, key, vars);
   const Screen = SCREENS[active];
   const task = active === 'about' ? null : taskOf(active);
@@ -100,6 +105,9 @@ export default function App() {
   useEffect(() => {
     document.title = `${t(`tool.${active}`)} · ${t('app.name')}`;
     if (task) lastInTask.current[task.id] = active;
+    const nav = subnavRef.current;
+    const button = nav?.querySelector('[aria-current="page"]');
+    if (nav && button) nav.scrollLeft = Math.max(0, button.offsetLeft - nav.offsetLeft - (nav.clientWidth - button.offsetWidth) / 2);
   }, [active, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function go(id) {
@@ -111,6 +119,7 @@ export default function App() {
 
   const goTask = (tk) => go(lastInTask.current[tk.id] || tk.tools[0]);
   const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
+  const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
 
   const subTools = task && task.tools.length > 1 ? task.tools : null;
 
@@ -195,9 +204,14 @@ export default function App() {
               </div>
             </div>
           )}
+          {collapsed && (
+            <button type="button" className="icon-btn collapsed-theme" aria-label={`${t('shell.theme')}: ${t(`shell.${theme}`)}`} title={`${t('shell.theme')}: ${t(`shell.${theme}`)}`} onClick={() => setTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length])}>
+              <ThemeIcon {...ICON_PROPS} />
+            </button>
+          )}
         </nav>
 
-        <main className="content" id="main" ref={mainRef} tabIndex={-1} style={{ outline: 'none' }}>
+        <main className={`content screen-${active}`} id="main" ref={mainRef} tabIndex={-1} style={{ outline: 'none' }}>
           {storageFailed && (
             <div className="alert-line" role="alert" style={{ marginBottom: 16 }}>
               <TriangleAlert {...ICON_PROPS} />
@@ -206,24 +220,40 @@ export default function App() {
           )}
 
           {subTools && (
-            <div className={`subtabs tone-${task.tone}`} role="tablist" aria-label={t(`task.${task.id}`)}>
+            <nav ref={subnavRef} className={`subtabs tone-${task.tone}`} aria-label={t(`task.${task.id}`)}>
               {subTools.map((id) => {
                 const Icon = FEATURE_ICONS[id];
                 return (
-                  <button key={id} type="button" role="tab" aria-selected={id === active} onClick={() => go(id)}>
+                  <button key={id} type="button" aria-current={id === active ? 'page' : undefined} onClick={() => go(id)}>
                     <Icon {...ICON_PROPS} /> {t(`tool.${id}`)}
                   </button>
                 );
               })}
-            </div>
+            </nav>
           )}
 
           <FeatureHead id={active} />
-          <Screen key={active} go={go} />
+          <ScreenBoundary key={active} fallback={
+            <div className="panel stack" role="alert">
+              <p>{t('screen.loadFailed')}</p>
+              <button type="button" className="btn" onClick={() => window.location.reload()}>{t('screen.reload')}</button>
+            </div>
+          }>
+            <Suspense fallback={<p role="status" className="muted">{t('screen.loading')}</p>}>
+              <Screen go={go} />
+            </Suspense>
+          </ScreenBoundary>
 
-          <p className="page-foot">
+          <div className="page-foot">
+            <p className="muted" style={{ marginBottom: 8 }}>Never_Gonna_Give_You_Up · TM-878C547CA32</p>
             <a href="#about" onClick={(e) => { e.preventDefault(); go('about'); }}>{t('shell.demoInfo')}</a>
-          </p>
+            <div className="phone-settings">
+              <label htmlFor="phone-theme">{t('shell.theme')}</label>
+              <select id="phone-theme" value={theme} onChange={(e) => setTheme(e.target.value)}>
+                {THEMES.map((code) => <option key={code} value={code}>{t(`shell.${code}`)}</option>)}
+              </select>
+            </div>
+          </div>
         </main>
       </div>
 

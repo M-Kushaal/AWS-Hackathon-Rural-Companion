@@ -23,6 +23,10 @@ eq('words of रमेश पाटील', words('रमेश पाटील'
 near('overlap रमेश भाऊसाहेब पाटील vs पाटील रमेश', overlap('रमेश भाऊसाहेब पाटील', 'पाटील रमेश'), 0.67);
 near('overlap रमेश पाटील vs सुरेश पाटील', overlap('रमेश पाटील', 'सुरेश पाटील'), 0.5);
 
+eq('duplicate owner tokens match only once', overlap('Ram Ram', 'Ram Kumar'), 0.5);
+eq('owner overlap is symmetric', overlap('Ram Kumar', 'Ram Ram'), 0.5);
+eq('reordered names retain a full match', overlap('Patil Ramesh', 'Ramesh Patil'), 1);
+
 // Areas, in ares
 near('0.40 H.R.', parseArea('0.40 H.R.').ares, 40);
 near('1.20 हे.आर', parseArea('1.20 हे.आर').ares, 120);
@@ -35,6 +39,16 @@ near('120 R', parseArea('120 R').ares, 120);
 near('3 acre', parseArea('3 acre').ares, 121.41);
 near('12 guntha', parseArea('12 guntha').ares, 12.14);
 eq('1.20 with no unit has no unit', parseArea('1.20').unit, false);
+near('compound hectares and ares', parseArea('1 hectare 20 are').ares, 120);
+near('compound acres and guntha', parseArea('1 acre 20 guntha').ares, 60.7);
+near('fractional acre', parseArea('1/2 acre').ares, 20.23);
+near('square metres', parseArea('120 square metres')?.ares, 1.2);
+near('Hindi hectare', parseArea('१ हेक्टेयर २० आर')?.ares, 120);
+eq('negative areas are unclear', parseArea('-3 acre'), null);
+eq('division by zero is unclear', parseArea('1/0 acre'), null);
+eq('unlabelled compound area is unclear', parseArea('1 hectare 20'), null);
+eq('unconsumed text is unclear', parseArea('1 hectare of 2 hectares'), null);
+eq('malformed H-R-P is unclear', parseArea('1-120-00'), null);
 
 console.log(failed ? `\n${failed} failed` : '\nAll passed');
 process.exit(failed ? 1 : 0);

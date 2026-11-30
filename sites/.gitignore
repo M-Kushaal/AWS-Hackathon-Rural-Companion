@@ -1,0 +1,10 @@
+node_modules/
+.cache/
+dist/
+.env
+.env.*
+!.env.example
+server/.cache/
+review/
+.openai/*.local*
+*.tar.gz

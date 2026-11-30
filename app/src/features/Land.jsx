@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Mic, Copy, ExternalLink, History, ChevronRight, CircleCheck, CircleX, CircleHelp, CircleMinus,
   Archive, Download, Share2, ListPlus,
 } from 'lucide-react';
 import { SCHEMES, SCHEMES_REVIEWED, VILLAGES } from '../data/seed.js';
-import { useStored, readStored, writeStored } from '../lib/storage.js';
+import { useStored, readStored, writeStored, newRecordId } from '../lib/storage.js';
 import { languageFor } from '../speech.js';
 import { useLang, useT, translate } from '../lib/i18n.js';
 import { postJSON } from '../lib/api.js';
@@ -56,7 +56,7 @@ function checkFields(a, b, t) {
     const aa = parseArea(a.area);
     const ab = parseArea(b.area);
     if (!aa || !ab) rows.push({ key: 'area', label: t('land.areaShort'), status: 'unclear', detail: t('land.d.noNumber', { a: a.area, b: b.area }) });
-    else if (!aa.unit || !ab.unit) rows.push({ key: 'area', label: t('land.areaShort'), status: 'unclear', detail: t('land.d.noUnit', { a: a.area, b: b.area }) });
+    else if (!aa.unit || !ab.unit || aa.ares <= 0 || ab.ares <= 0) rows.push({ key: 'area', label: t('land.areaShort'), status: 'unclear', detail: t('land.d.noUnit', { a: a.area, b: b.area }) });
     else if (Math.abs(aa.ares - ab.ares) / Math.max(aa.ares, ab.ares) > 0.01) {
       rows.push({ key: 'area', label: t('land.areaShort'), status: 'different', detail: t('land.d.areaDiff', { a: a.area, ra: fmtAres(aa.ares), b: b.area, rb: fmtAres(ab.ares) }) });
     } else {
@@ -123,18 +123,38 @@ export function LandCheck() {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [noticeDoc, setNoticeDoc] = useState(null); // which panel the last message belongs to
-  const [reports, setReports] = useStored('land.reports', []);
+  const [, setReports] = useStored('land.reports', []);
   const [savedNote, setSavedNote] = useState('');
+  const extractionRequest = useRef(null);
 
-  const setField = (doc, key, value) => setDocs((d) => ({ ...d, [doc]: { ...d[doc], [key]: value } }));
+  function cancelExtraction(doc) {
+    const request = extractionRequest.current;
+    if (!request || request.doc !== doc) return;
+    request.controller.abort();
+    extractionRequest.current = null;
+    setBusy(false);
+    setError('');
+    setNotice('');
+  }
+
+  useEffect(() => () => extractionRequest.current?.controller.abort(), []);
+
+  const setField = (doc, key, value) => {
+    cancelExtraction(doc);
+    setDocs((d) => ({ ...d, [doc]: { ...d[doc], [key]: value } }));
+  };
 
   async function extract(doc, docType) {
+    extractionRequest.current?.controller.abort();
+    const request = { doc, controller: new AbortController() };
+    extractionRequest.current = request;
     setBusy(true);
     setError('');
     setNotice('');
     setNoticeDoc(doc);
     try {
-      const data = await postJSON('/api/land', { text: text[doc], docType });
+      const data = await postJSON('/api/land', { text: text[doc], docType }, { signal: request.controller.signal });
+      if (request.controller.signal.aborted || extractionRequest.current !== request) return;
       if (data.mode === 'demo') {
         setNotice(t('land.demo'));
       } else {
@@ -152,9 +172,12 @@ export function LandCheck() {
         }));
       }
     } catch (err) {
-      setError(t('land.failed', { msg: failText(t, err) }));
+      if (!request.controller.signal.aborted && extractionRequest.current === request) setError(t('land.failed', { msg: failText(t, err) }));
     } finally {
-      setBusy(false);
+      if (extractionRequest.current === request) {
+        extractionRequest.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -171,8 +194,8 @@ export function LandCheck() {
 
   function saveReport() {
     const title = `${t('land.reportName')} ${docs.a.survey_no || docs.b.survey_no || ''} ${fmtDay(new Date().toISOString(), { day: 'numeric', month: 'short' })}`.replace(/\s+/g, ' ').trim();
-    setReports([{ id: Date.now(), createdAt: new Date().toISOString(), title, summary: verdict.text, text: reportText(rows, docs, verdict.text, t) }, ...reports]);
-    setSavedNote(t('land.saved'));
+    const saved = setReports((current) => [{ id: newRecordId(), createdAt: new Date().toISOString(), title, summary: verdict.text, text: reportText(rows, docs, verdict.text, t) }, ...current]);
+    setSavedNote(saved ? t('land.saved') : '');
   }
 
   const textFields = [
@@ -210,14 +233,14 @@ export function LandCheck() {
             <h2>{t(labelKey)}</h2>
             <div className="field">
               <label htmlFor={`text-${doc}`}>{t('land.docText')}</label>
-              <textarea id={`text-${doc}`} className="lg" value={text[doc]} onChange={(e) => setText({ ...text, [doc]: e.target.value })} />
+              <textarea id={`text-${doc}`} className="lg" value={text[doc]} onChange={(e) => { cancelExtraction(doc); setText({ ...text, [doc]: e.target.value }); }} />
             </div>
             <div className="row">
               <button className="btn" type="button" disabled={!text[doc].trim() || busy} onClick={() => extract(doc, type)}>
                 {busy && noticeDoc === doc ? t('land.reading') : t('land.read')}
               </button>
             </div>
-            {noticeDoc === doc && error && <p className="error">{error}</p>}
+            {noticeDoc === doc && error && <p className="error" role="alert">{error}</p>}
             {noticeDoc === doc && notice && <p className="notice">{notice}</p>}
             {textFields.map(([key, labelKey2]) => (
               <div className="field" key={key}>
@@ -324,29 +347,55 @@ export function Complaints() {
   const [copied, setCopied] = useState('');
   const [saved, setSaved] = useStored('complaints.saved', []);
   const [openId, setOpenId] = useState(null);
+  const draftRequest = useRef(null);
+  const currentLang = useRef(lang);
+  currentLang.current = lang;
   const current = languageFor(lang);
   const dictation = useDictation(current.bcp47, {
     continuous: true,
-    onFinal: (x) => setRaw((r) => (r ? `${r} ${x}` : x)),
+    onFinal: (x) => { invalidateDraft(); setRaw((r) => (r ? `${r} ${x}` : x)); },
   });
   const officeLocal = t(`office.${category}`);
   const officeEn = translateEn(`office.${category}`);
 
+  function invalidateDraft() {
+    draftRequest.current?.abort();
+    draftRequest.current = null;
+    setBusy(false);
+    setDraft(null);
+    setError('');
+    setCopied('');
+  }
+
+  useEffect(() => {
+    invalidateDraft();
+    return () => draftRequest.current?.abort();
+  }, [lang]);
+
   async function makeDraft() {
+    draftRequest.current?.abort();
+    const request = new AbortController();
+    draftRequest.current = request;
+    const requestedLang = lang;
     setBusy(true);
     setError('');
     setDraft(null);
+    setCopied('');
     try {
-      const data = await postJSON('/api/complaint', { raw, lang, category, district });
+      const data = await postJSON('/api/complaint', { raw, lang, category, district }, { signal: request.signal });
+      if (request.signal.aborted || draftRequest.current !== request || currentLang.current !== requestedLang) return;
       if (data.mode === 'demo') {
         setDraft({ local: raw.trim(), english: '', subject_local: t(`cat.${category}`), subject_english: category, department: officeEn, department_local: officeLocal, demo: true });
       } else {
         setDraft({ ...data.draft, department: data.draft.department || officeEn });
       }
     } catch (err) {
-      setError(t('cmp.failed', { msg: failText(t, err) }));
+      if (!request.signal.aborted && draftRequest.current === request) setError(t('cmp.failed', { msg: failText(t, err) }));
     } finally {
-      setBusy(false);
+      if (draftRequest.current === request) {
+        draftRequest.current = null;
+        setBusy(false);
+      }
     }
   }
 
@@ -365,7 +414,7 @@ export function Complaints() {
 
   function save() {
     const item = {
-      id: Date.now(),
+      id: newRecordId(),
       createdAt: new Date().toISOString(),
       category,
       district,
@@ -377,11 +426,10 @@ export function Complaints() {
       reference: '',
       reply: '',
     };
-    setSaved([item, ...saved]);
-    setOpenId(item.id);
+    if (setSaved((current) => [item, ...current])) setOpenId(item.id);
   }
 
-  const update = (id, patch) => setSaved(saved.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+  const update = (id, patch) => setSaved((current) => current.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   const steps = NEXT_STEPS[category];
   const open = saved.find((c) => c.id === openId);
 
@@ -390,13 +438,13 @@ export function Complaints() {
       <div className="row">
         <div className="field">
           <label htmlFor="cat">{t('cmp.problem')}</label>
-          <select id="cat" value={category} onChange={(e) => setCategory(e.target.value)}>
+          <select id="cat" value={category} onChange={(e) => { invalidateDraft(); setCategory(e.target.value); }}>
             {CATEGORIES.map((c) => <option key={c} value={c}>{t(`cat.${c}`)}</option>)}
           </select>
         </div>
         <div className="field">
           <label htmlFor="dist">{t('cmp.district')}</label>
-          <select id="dist" value={district} onChange={(e) => setDistrict(e.target.value)}>
+          <select id="dist" value={district} onChange={(e) => { invalidateDraft(); setDistrict(e.target.value); }}>
             {[...new Set(VILLAGES.map((v) => v.district))].map((d) => <option key={d}>{d}</option>)}
           </select>
         </div>
@@ -405,10 +453,10 @@ export function Complaints() {
 
       <div className="field">
         <label htmlFor="desc">{t('cmp.what')}</label>
-        <textarea id="desc" className="lg" lang={current.bcp47} value={raw} onChange={(e) => setRaw(e.target.value)} />
+        <textarea id="desc" className="lg" lang={current.bcp47} value={raw} onChange={(e) => { invalidateDraft(); setRaw(e.target.value); }} />
       </div>
       <ListeningBar dictation={dictation} langLabel={current.label} />
-      {dictation.error && <p className="error">{dictation.error}</p>}
+      {dictation.error && <p className="error" role="alert">{dictation.error}</p>}
       <div className="row">
         {dictation.supported && !dictation.listening && (
           <button className="btn" type="button" onClick={dictation.start}><Mic {...ICON_PROPS} /> {t('cmp.speak')}</button>
@@ -417,7 +465,7 @@ export function Complaints() {
           {busy ? t('cmp.making') : t('cmp.make')}
         </button>
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
 
       {draft && (
         <section className="panel stack">
@@ -507,7 +555,7 @@ export function Complaints() {
                       <textarea id={`rep-${c.id}`} value={c.reply} onChange={(e) => update(c.id, { reply: e.target.value })} />
                     </div>
                     <div className="row">
-                      <button type="button" className="btn danger" onClick={() => { setSaved(saved.filter((x) => x.id !== c.id)); setOpenId(null); }}>{t('common.delete')}</button>
+                      <button type="button" className="btn danger" onClick={() => { if (setSaved((current) => current.filter((x) => x.id !== c.id))) setOpenId(null); }}>{t('common.delete')}</button>
                     </div>
                   </div>
                 )}
@@ -610,7 +658,7 @@ export function SchemeFinder({ go }) {
       return;
     }
     const entry = {
-      id: Date.now(),
+      id: newRecordId(),
       schemeId: s.id,
       scheme: s.name,
       reference: '',
@@ -713,13 +761,13 @@ export function Tracker({ go }) {
   function add(e) {
     e.preventDefault();
     if (!scheme.trim()) return;
-    setItems([{ id: Date.now(), scheme: scheme.trim(), reference: reference.trim(), deadline, status: 'Preparing', docs: [], missing: '' }, ...items]);
+    if (!setItems((current) => [{ id: newRecordId(), scheme: scheme.trim(), reference: reference.trim(), deadline, status: 'Preparing', docs: [], missing: '' }, ...current])) return;
     setScheme('');
     setReference('');
     setDeadline('');
   }
 
-  const update = (id, patch) => setItems(items.map((i) => (i.id === id ? { ...i, ...patch } : i)));
+  const update = (id, patch) => setItems((current) => current.map((i) => (i.id === id ? { ...i, ...(typeof patch === 'function' ? patch(i) : patch) } : i)));
   const today = new Date().toISOString().slice(0, 10);
   const nameOf = (i) => (i.schemeId ? t(`scheme.${i.schemeId}`) : i.scheme);
 
@@ -750,7 +798,7 @@ export function Tracker({ go }) {
                 <span className="small muted">{t('trk.docsReady', { have, total: docs.length })}</span>
                 {docs.map((d, k) => (
                   <label key={d.name} className="check">
-                    <input type="checkbox" checked={d.have} onChange={(e) => update(i.id, { docs: docs.map((x, j) => (j === k ? { ...x, have: e.target.checked } : x)) })} />
+                    <input type="checkbox" checked={d.have} onChange={(e) => { const have = e.target.checked; update(i.id, (current) => ({ docs: (current.docs || []).map((x, j) => (j === k ? { ...x, have } : x)) })); }} />
                     {t(`doc.${d.name}`)}
                   </label>
                 ))}
@@ -766,7 +814,7 @@ export function Tracker({ go }) {
                 <input id={`dl-${i.id}`} type="date" value={i.deadline} onChange={(e) => update(i.id, { deadline: e.target.value })} />
               </div>
               {i.url && <a className="btn" href={i.url} target="_blank" rel="noreferrer">{t('trk.site')} <ExternalLink size={12} aria-hidden="true" /></a>}
-              <button type="button" className="btn ghost danger" onClick={() => setItems(items.filter((x) => x.id !== i.id))}>{t('common.delete')}</button>
+              <button type="button" className="btn ghost danger" onClick={() => setItems((current) => current.filter((x) => x.id !== i.id))}>{t('common.delete')}</button>
             </div>
             {overdue && <p className="result-bad small">{t('trk.overdue')}</p>}
           </article>

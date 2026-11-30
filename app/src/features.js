@@ -13,7 +13,7 @@ export const TASKS = [
 export const DEMO_TOOLS = ['price-outlook', 'health-trends', 'twin', 'alerts', 'abha'];
 
 // Screens whose text is fully translated. Others show a one-line notice in Marathi and Hindi.
-export const LOCALIZED = new Set(['voice', 'sell', 'about', 'land', 'complaints', 'schemes', 'tracker']);
+export const LOCALIZED = new Set(['voice', 'sell', 'about', 'land', 'complaints', 'schemes', 'tracker', 'weather', 'crop-photo', 'sos', 'facilities', 'health-trends', 'abha', 'saved', 'dues', 'twin', 'alerts', 'price-outlook']);
 
 // Old addresses still work.
 export const REDIRECTS = { mandi: 'sell', profit: 'sell', offline: 'saved' };

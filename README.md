@@ -1,3 +1,9 @@
+**Team ID:** TM-878C547CA32  
+**Team Name:** Never_Gonna_Give_You_Up  
+**Team Members:** Kushaal Matam & Ganesh Preetham Vulise
+
+**Live demo:** https://rural-companion-kushaal.kushaal-9523.chatgpt.site
+
 <p align="center">
   <img src="docs/assets/hero.svg" alt="Rural AI Companion — Local language. Practical answers. For everyday life in rural Maharashtra." width="100%">
 </p>
@@ -21,6 +27,8 @@
   <a href="#built-on-aws">Architecture</a> &nbsp;·&nbsp;
   <a href="infra/README.md">AWS deployment</a>
 </p>
+
+The live submission runs on **ChatGPT Sites with Gemini**. The original AWS deployment remains in `app/` and `infra/`; the exact Sites source is in [`sites/`](sites/README.md).
 
 ## The idea
 
@@ -57,6 +65,8 @@ Built for the **Techfest Campus to Cloud hackathon**.
 **Designed for everyday use:** large speech controls, light and dark themes, a collapsible desktop sidebar, and phone navigation organized around tasks. The core journeys are translated; screens still in English show a language notice.
 
 ## Run it locally
+
+**Having a friend deploy it?** Follow the [complete AWS setup, deployment, and access handoff](infra/README.md). It includes the PowerShell commands, live checks, and steps for giving you your own console login.
 
 Use **Node.js 22** and npm.
 
@@ -137,7 +147,9 @@ infra/          AWS CDK stack and deployment guide
 docs/assets/    README illustration and app screenshots
 ```
 
-From `app/`, run `npm run build` for the production web bundle or `node tests/land-parse.test.mjs` for the parsing checks.
+From `app/`, run `npm run build` for the production web bundle and `npm test` for land parsing, API validation, storage, and speech regressions.
+
+For browser checks, build the app and run `npm run preview` in another terminal. Start with `npm run test:browser`; focused suites cover edge cases, keyboard/multi-tab use, crop requests, documents, price refresh, and voice accessibility. Their exact commands are in [the review and verification guide](docs/review.md#reproduce-locally). These use the installed Playwright Chromium browser; install it with `npx playwright install chromium` if needed. Run `npm run test:offline` and `npm run test:offline:upgrade` for real service-worker behavior. From `infra/`, run `npm test` for AWS template assertions and `npm run test:package` for synthesis, bundling, generated-handler responses, and packaged Bedrock text/photo paths using a local fixture with fake credentials. Live AWS/provider checks remain a deployment step.
 
 ---
 

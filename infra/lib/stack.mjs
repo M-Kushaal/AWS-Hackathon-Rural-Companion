@@ -8,7 +8,7 @@
 // API keys are read at runtime from SSM Parameter Store (SecureString), never stored in this template.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Stack, Duration, RemovalPolicy, CfnOutput } from 'aws-cdk-lib';
+import { Aws, Stack, Duration, RemovalPolicy, CfnOutput } from 'aws-cdk-lib';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
@@ -38,6 +38,7 @@ export class RuralCompanionStack extends Stack {
     const table = new dynamodb.Table(this, 'Snapshots', {
       partitionKey: { name: 'pk', type: dynamodb.AttributeType.STRING },
       billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      timeToLiveAttribute: 'expiresAt',
       removalPolicy: RemovalPolicy.DESTROY,
     });
 
@@ -48,18 +49,23 @@ export class RuralCompanionStack extends Stack {
 
     const api = new NodejsFunction(this, 'Api', {
       entry: path.join(APP_DIR, 'server', 'lambda.mjs'),
+      depsLockFilePath: path.join(APP_DIR, 'package-lock.json'),
+      projectRoot: APP_DIR,
       handler: 'handler',
       runtime: lambda.Runtime.NODEJS_22_X,
       architecture: lambda.Architecture.ARM_64,
       memorySize: 512,
+      reservedConcurrentExecutions: 10,
       timeout: Duration.seconds(60),
       logGroup,
       environment: {
         AI_PROVIDER: 'bedrock',
+        TRUST_CLOUDFRONT: 'true',
         BEDROCK_MODEL_ID: modelId,
         SNAPSHOT_TABLE: table.tableName,
         SECRETS_PREFIX,
         AI_LIMIT_PER_MIN: '20',
+        AI_GLOBAL_LIMIT_PER_MIN: '60',
       },
       bundling: {
         format: OutputFormat.ESM,
@@ -82,7 +88,7 @@ export class RuralCompanionStack extends Stack {
       })
     );
 
-    const apiUrl = api.addFunctionUrl({ authType: lambda.FunctionUrlAuthType.NONE });
+    const apiUrl = api.addFunctionUrl({ authType: lambda.FunctionUrlAuthType.AWS_IAM });
 
     // Refresh prices every 30 minutes, so the saved report is never far behind.
     new events.Rule(this, 'PriceRefresh', {
@@ -114,7 +120,7 @@ export class RuralCompanionStack extends Stack {
       },
       additionalBehaviors: {
         '/api/*': {
-          origin: new origins.FunctionUrlOrigin(apiUrl, { readTimeout: Duration.seconds(60) }),
+          origin: origins.FunctionUrlOrigin.withOriginAccessControl(apiUrl, { readTimeout: Duration.seconds(60) }),
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
           allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
@@ -123,6 +129,14 @@ export class RuralCompanionStack extends Stack {
       },
       priceClass: cloudfront.PriceClass.PRICE_CLASS_200, // includes India edge locations
     });
+    // This CDK version adds InvokeFunctionUrl. Lambda now also requires InvokeFunction.
+    const invokePermission = new lambda.CfnPermission(this, 'AllowCloudFrontInvokeViaUrl', {
+      action: 'lambda:InvokeFunction',
+      functionName: api.functionArn,
+      principal: 'cloudfront.amazonaws.com',
+      sourceArn: `arn:${Aws.PARTITION}:cloudfront::${Aws.ACCOUNT_ID}:distribution/${cdn.distributionId}`,
+    });
+    invokePermission.addPropertyOverride('InvokedViaFunctionUrl', true);
 
     new s3deploy.BucketDeployment(this, 'DeploySite', {
       sources: [s3deploy.Source.asset(path.join(APP_DIR, 'dist'))],
@@ -148,7 +162,7 @@ export class RuralCompanionStack extends Stack {
     }
 
     new CfnOutput(this, 'SiteUrl', { value: `https://${cdn.distributionDomainName}`, description: 'The live app' });
-    new CfnOutput(this, 'ApiFunctionUrl', { value: apiUrl.url });
+    new CfnOutput(this, 'ApiFunctionName', { value: api.functionName });
     new CfnOutput(this, 'SecretsPrefix', { value: SECRETS_PREFIX });
   }
 }
