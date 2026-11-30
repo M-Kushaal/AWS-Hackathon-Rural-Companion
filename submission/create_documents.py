@@ -1,179 +1,278 @@
-"""Generate the four requested submission documents in Word and PDF formats.
-
-Requires python-docx and reportlab. No credentials or API requests are used.
-"""
+"""Generate the four submission deliverables. Requires python-docx and reportlab."""
 from pathlib import Path
-from xml.sax.saxutils import escape
 import sys
+from xml.sax.saxutils import escape
 
-dependencies = Path(__file__).resolve().parents[2] / '.submission-doc-deps'
-if dependencies.exists():
-    sys.path.insert(0, str(dependencies))
+local_deps = Path(__file__).resolve().parents[2] / '.submission-doc-deps'
+if local_deps.exists():
+    sys.path.insert(0, str(local_deps))
 
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.opc.constants import RELATIONSHIP_TYPE
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_LEFT
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.pagesizes import A4
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, KeepTogether
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, KeepTogether, Flowable
 
-OUTPUT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent
 SITE = 'https://rural-companion-submission.sillyraven2048.chatgpt.site'
-REPOSITORY = 'https://github.com/M-Kushaal/AWS-Hackathon-Rural-Companion'
-TEAM = [
-    'Team ID: TM-878C547CA32',
-    'Team Name: Never_Gonna_Give_You_Up',
-    'Team Members: Kushaal Matam & Ganesh Preetham Vulise',
-]
+REPO = 'https://github.com/M-Kushaal/AWS-Hackathon-Rural-Companion'
+GREEN = '#245C43'
+INK = '#172D27'
+MUTED = '#53655E'
+PALE = '#EEF4F0'
+TEAM = 'Never_Gonna_Give_You_Up'
+TEAM_ID = 'TM-878C547CA32'
+MEMBERS = 'Kushaal Matam & Ganesh Preetham Vulise'
 
-# Each entry is (paragraph kind, text); links are clickable in both formats.
-DOCUMENTS = {
-    'Idea Brief': [
-        ('subtitle', 'A question in your language. A clearer next step.'),
-        ('heading', 'The problem'),
-        ('body', 'Farmers and villagers often need several disconnected services to make one everyday decision: find a crop price, estimate what remains after transport, understand a scheme, compare land-record fields, or prepare a complaint. English-heavy interfaces, unfamiliar terminology, inconsistent connectivity, and scattered information make these tasks harder to complete independently.'),
-        ('body', 'A quoted mandi price alone is not enough to decide where to sell. Transport costs, market fees, quantities, and the date of the report affect the money a farmer takes home. Similarly, an AI-generated answer is only useful when the person can understand it and move into a practical task.'),
-        ('heading', 'Who it is for'),
-        ('body', 'The prototype focuses on farmers and villagers in Maharashtra who prefer Marathi, Hindi, or English and may use a phone with limited connectivity. Local assistance workers can also use it to explain and organize a task with a resident.'),
-        ('heading', 'The proposed solution'),
-        ('body', 'Rural AI Companion combines a multilingual voice and text assistant with task-specific tools. The assistant helps a person start with an everyday question; the tools then support calculations, document checks, drafting, and record keeping. The interface uses large controls, language switching, light and dark themes, and mobile task navigation.'),
-        ('bullet', 'Sell a crop: compare reported AGMARKNET prices by estimated take-home earnings after transport, market fees, and deductions. Show report dates and identify saved or incomplete data.'),
-        ('bullet', 'Plan farm work: check village weather and submit a crop photo for AI-assisted observations and suggested field checks.'),
-        ('bullet', 'Understand documents and support: compare 7/12 and sale-deed fields, explore scheme information, draft a complaint, and find mapped health facilities.'),
-        ('bullet', 'Keep useful records: track applications, maintain a money ledger, save reports, and export or restore a browser backup.'),
-        ('heading', 'What makes the approach useful'),
-        ('body', 'The prototype connects language assistance to concrete actions instead of ending at a chat response. Land-field comparison and cost calculations use deterministic application code, while AI is used for language, extraction, and photo interpretation. Offline access and device-local records support continuity after an online visit. The app shows errors and source dates rather than substituting invented live prices.'),
-        ('heading', 'Prototype scope and intended benefit'),
-        ('body', 'The current public prototype demonstrates the assistant, calculations, document workflow, record keeping, and external-data integrations. It is intended to reduce the effort needed to understand information and prepare a next step; this benefit has not yet been measured through a farmer field study. Scheme summaries require official confirmation, crop-photo observations are not diagnoses, and document comparison is not legal verification. Sample health trends and alerts are labeled; ABHA linking and a working price forecast remain outside the completed scope.'),
-        ('heading', 'Working prototype'),
-        ('link', SITE),
-    ],
-    'Build Summary': [
-        ('subtitle', 'Development process, implementation, validation, and current status'),
-        ('heading', '1. Define the workflows'),
-        ('body', 'We organized the app around five tasks: ask a question, sell a crop, find support, check documents, and keep records. Marathi, Hindi, and English support, phone navigation, clear data dates, and reliable saving were treated as core requirements. Secondary demonstration modules remain accessible and are expanded by default in desktop navigation.'),
-        ('heading', '2. Implement the user interface and core tools'),
-        ('body', 'The frontend uses React and Vite, with Lucide icons and Leaflet maps. Screens load as separate chunks. Shared components provide village selection, language settings, dictation, and read-aloud controls. Deterministic logic handles land-field comparison, area parsing, market cost calculations, record validation, and backup/restore. AI is used for answers, crop-photo interpretation, document extraction, translation, complaint drafting, and generated speech.'),
-        ('heading', '3. Connect services and handle unavailable data'),
-        ('body', 'Gemini powers AI and generated speech in the current Sites deployment. AGMARKNET reports are requested through the data.gov.in API, weather comes from Open-Meteo, and facility data is a bundled OpenStreetMap extract. Secrets are configured only on the server. The mandi integration uses the official state filter and pages of at most 1,000 records, with a shared deadline and an explicit partial-coverage indicator. Non-empty price reports are saved to R2 for dated fallback during source outages.'),
-        ('heading', '4. Prepare deployment and preserve the AWS version'),
-        ('body', 'An AWS CDK implementation was prepared for CloudFront, private S3 hosting, a Lambda API, Bedrock, DynamoDB, and EventBridge. Account-access restrictions prevented completing a live AWS deployment during preparation. The working submission was therefore adapted to ChatGPT Sites: one Worker serves the frontend and API, Gemini replaces Bedrock, and R2 stores price reports. The original AWS source remains in app/ and infra/; the deployed Sites source is in sites/. The current demo does not claim to run on AWS.'),
-        ('heading', '5. Iterate through review and corrections'),
-        ('body', 'We used repeated technical and visual review, reproduced findings, and retained corrections supported by evidence. Fixes include rejecting malformed model fields, preventing late responses from overwriting edited documents or new crop photos, preserving drafts after failed saves, correcting stale-tab record updates, canceling pending speech and requests, adding request deadlines and retries, fixing small-screen and enlarged-text layouts, and caching lazy-loaded screens for offline visits and upgrades. An independent final reviewer also caught damaged Unicode in newly added translations and an incorrect Sites test path; both were corrected and rechecked.'),
-        ('heading', '6. Validate the prototype'),
-        ('bullet', 'Automated checks: 34 parsing assertions; 38 Node tests for the AWS app; 21 Node tests for the Sites subset; and packaged Worker route checks with provider/storage fixtures.'),
-        ('bullet', 'Browser coverage: 18 screens in three languages at three widths, totaling 162 combinations, without runtime exceptions or horizontal page overflow in the checked build.'),
-        ('bullet', 'Workflow checks: real anonymous chat; land comparison/save; reload and backup/restore; keyboard and enlarged-text use; stale-tab records; crop/document cancellation; facilities retry; offline installation and upgrades.'),
-        ('bullet', 'Final new-Site checks: anonymous page HTTP 200, working real Gemini chat, exact team details, and demo navigation expanded by default. The original AWS package was synthesized and its bundled SDK paths tested locally with fixtures; no live AWS deployment was verified.'),
-        ('heading', '7. Current limits and next steps'),
-        ('body', 'The official mandi source is intermittent. An anonymous check on the previous Site returned 1,155 Maharashtra records dated 30 November 2026 with no partial-coverage warning. At the latest new-Site check, the source returned HTTP 521 and no saved report was yet available in the new R2 bucket. The UI reports this explicitly and offers Retry. Browser speech depends on device support, AI calls depend on provider availability and quota, and personal records do not synchronize across devices. Per-instance request throttling is not a global spending cap.'),
-        ('body', 'Next steps are to complete the AWS deployment when account access allows, validate real workflows with users in the target villages, improve source monitoring, and evaluate opt-in cross-device record synchronization. Sample or planned modules should be completed only with the necessary real integrations and testing.'),
-        ('heading', 'Source and working demo'),
-        ('link', REPOSITORY),
-        ('link', SITE),
-    ],
-    'Prototype Link': [
-        ('subtitle', 'Live working prototype - public access'),
-        ('heading', 'Open the prototype'),
-        ('link', SITE),
-        ('body', 'The Site is publicly viewable; an AWS account or ChatGPT sign-in is not required to open the demo.'),
-        ('heading', 'Suggested walkthrough'),
-        ('bullet', 'Open Assistant and ask a farming question. Switch between English, Marathi, and Hindi.'),
-        ('bullet', 'Open Best mandi to check report dates and estimated take-home earnings when the official source is available.'),
-        ('bullet', 'Compare manually entered land records, save a report, and try record backup and restore.'),
-        ('body', 'The current deployment uses ChatGPT Sites and Gemini. Official mandi-feed availability is intermittent; errors and saved-report dates are shown explicitly. Sample-data and planned modules are labeled.'),
-    ],
-    'Code Repository Link': [
-        ('subtitle', 'Source code and reproduction instructions'),
-        ('heading', 'Open the code repository'),
-        ('link', REPOSITORY),
-        ('heading', 'Repository contents'),
-        ('bullet', 'sites/: the current ChatGPT Sites frontend, Worker API, R2 adapter, build scripts, and checks.'),
-        ('bullet', 'app/ and infra/: the original React application and prepared AWS CDK deployment.'),
-        ('bullet', 'docs/review.md: review findings, corrections, verification scope, and limits.'),
-        ('bullet', 'SUBMISSION.md and submission/: project handoff and the requested submission documents.'),
-        ('body', 'The repository excludes API secrets, installed dependencies, and local build output. See the README files for installation, build, tests, deployment, and server-secret setup.'),
-        ('heading', 'Public prototype'),
-        ('link', SITE),
-    ],
+# Structured content is shared by Word and PDF outputs; explicit breaks prevent orphan pages.
+CONTENT = {
+ 'Idea Brief': {
+  'label': 'IDEA BRIEF', 'title': 'From a local-language question\nto a practical next step.',
+  'subtitle': 'Rural AI Companion | Marathi, Hindi and English',
+  'blocks': [
+   ('section', 'The problem worth solving', 'A quoted crop price does not show what a farmer takes home after transport, fees and deductions. Scattered information and unfamiliar terms also make land-record checks, schemes and complaints hard to act on.'),
+   ('section', 'Who we designed for', 'Farmers and villagers in Maharashtra using Marathi, Hindi or English on a phone, including those with unreliable connectivity.'),
+   ('heading', 'One companion, three connected workflows'),
+   ('table', ['Need', 'Proposed response'], [
+    ['Make a selling decision', 'Compare reported mandi prices by estimated take-home earnings after transport and fees. Keep source dates visible.'],
+    ['Understand and prepare', 'Ask by voice or text; check land-record fields, explore scheme summaries, or prepare a complaint draft.'],
+    ['Keep the next step', 'Save reports, applications and ledger entries on the device; export a backup for later use.'],
+   ]),
+   ('section', 'A concrete journey', 'An onion grower asks where to sell, opens Best mandi, checks dated reports, enters quantity and costs, compares estimates and saves the result. Estimated take-home = gross proceeds - transport - fees - deductions. The app does not execute a sale or guarantee a price.'),
+   ('section', 'Why this approach', 'AI handles language, extraction and photo interpretation. Tested code handles calculations and land-field comparisons. Cached screens and device-local records support offline continuity; AI inputs are sent to the provider for processing.'),
+   ('small', 'Scope and intended value', 'The aim is less effort between a question and an action; field validation is still needed. Sites + Gemini is live. External services can fail. Health trends/alerts are sample data; ABHA linking and forecasting are planned.'),
+   ('links', [('Try the public prototype', SITE), ('View the source', REPO)]),
+  ]},
+ 'Build Summary': {
+  'label': 'BUILD SUMMARY', 'title': 'Built around the task.\nChecked against real failures.',
+  'subtitle': 'Implementation, development decisions and evidence',
+  'blocks': [
+   ('callout', 'Current working deployment', 'ChatGPT Sites serves the React frontend and Worker API. Gemini handles AI; R2 holds saved price reports. The AWS implementation is prepared separately and is not a verified live deployment.'),
+   ('heading', 'System at a glance'),
+   ('architecture',),
+   ('small', 'Two kinds of storage', 'R2 stores the last non-empty mandi report for source outages. Personal reports, applications and ledger entries remain in browser storage with backup/restore; they do not synchronize across devices.'),
+   ('heading', 'How the prototype took shape'),
+   ('table', ['Development step', 'Decision and resulting behavior'], [
+    ['Start with the user task', 'Organized navigation around asking, selling, support, documents and records. Added three languages, large controls and phone layouts.'],
+    ['Separate AI from checks', 'Used Gemini for text, photos and extraction. Kept land comparison, area parsing, price calculations and backup validation in deterministic code.'],
+    ['Connect useful sources', 'Integrated AGMARKNET through data.gov.in and Open-Meteo weather. Bundled an OpenStreetMap facility extract; it is not a real-time facility feed.'],
+    ['Make the demo deployable', 'Adapted the prepared AWS app to Sites after account access blocked live AWS setup. One Worker serves the UI and API; secrets stay on the server.'],
+   ]),
+   ('section', 'Continuity on a weak connection', 'Lazy-loaded screens reduce initial JavaScript from about 517 KB to 290 KB. The service worker caches screen assets for offline reopening. AI, fresh weather, map tiles and new price reports still require connectivity.'),
+   ('page',),
+   ('eyebrow', 'BUILD SUMMARY / REVIEW AND READINESS'),
+   ('heading', 'Review findings became specific corrections'),
+   ('table', ['Reproduced failure', 'Correction'], [
+    ['Old AI response replaced edited input', 'Cancel or invalidate crop and document requests when their inputs change.'],
+    ['A failed save looked successful', 'Preserve the draft and show failure; restore validation avoids partial record replacement.'],
+    ['A stale tab erased another record', 'Apply updates to the latest stored collection and synchronize record views.'],
+    ['Small-screen or keyboard content was hidden', 'Repair wrapping, touch controls and focus placement; check enlarged text and fixed navigation.'],
+    ['Prices were incomplete or unavailable', 'Use the documented state filter, paginate in 1,000-record pages, bound deadlines, flag partial coverage and provide Retry.'],
+   ]),
+   ('heading', 'What we actually verified'),
+   ('table', ['Evidence', 'Scope and result'], [
+    ['Automated checks', '34 parsing assertions; 38 AWS-app Node tests; 21 Sites-subset Node tests; packaged Worker routes with provider/storage fixtures.'],
+    ['Browser matrix', '18 screens x 3 languages x 3 widths = 162 cases with no runtime exceptions or page overflow in the reviewed build.'],
+    ['Workflow review', 'Independent checks covered land save/reload, backup/restore, keyboard and enlarged text, cancellation, retries, stale tabs, and offline installation/upgrades.'],
+    ['New public Site', 'Anonymous page HTTP 200, real Gemini answer rendered, exact team details visible, and demo modules expanded by default.'],
+   ]),
+   ('small', 'Live-data evidence and its limit', 'On 30 November 2026, the previous Site retrieved 1,155 real Maharashtra price records reported that day. The new Site subsequently received HTTP 521 from the source and had no saved report yet. Availability is intermittent; the app shows a dated saved copy when available or an explicit error, never invented live prices.'),
+   ('section', 'Remaining work', 'Complete and verify the AWS deployment when access allows, test real workflows with target users, and improve data-source monitoring. Device speech and provider quotas vary. Sample/planned modules remain labeled. Per-instance throttling is not a global spending cap.'),
+   ('links', [('Open the prototype', SITE), ('Source and reproduction steps', REPO)]),
+  ]},
+ 'Prototype Link': {
+  'label': 'WORKING PROTOTYPE', 'title': 'Open Rural AI Companion.',
+  'subtitle': 'Public demo | No AWS account or ChatGPT sign-in required',
+  'blocks': [
+   ('linkcard', 'Launch the public prototype', SITE),
+   ('heading', 'A short walkthrough'),
+   ('table', ['Open', 'Try'], [
+    ['Assistant', 'Ask a farming question. Switch between English, Marathi and Hindi.'],
+    ['Best mandi', 'When the official feed responds, compare reported prices and estimated take-home earnings. Check the report date.'],
+    ['Land records', 'Enter two example records manually, compare their fields and save the report.'],
+    ['Saved items', 'Reload a record and try backup export and restore.'],
+   ]),
+   ('callout', 'What to expect', 'The app runs on ChatGPT Sites with Gemini. Demo modules are expanded by default in desktop navigation. Sample or planned features retain their labels.'),
+   ('small', 'Before judging', 'AI and external data depend on service availability. The mandi feed is intermittent; an error or dated saved report is shown when a fresh report cannot be obtained. Personal records stay in the browser unless exported.'),
+  ]},
+ 'Code Repository Link': {
+  'label': 'SOURCE CODE', 'title': 'Explore the implementation.',
+  'subtitle': 'Source, deployment paths and reproducible checks',
+  'blocks': [
+   ('linkcard', 'Open the GitHub repository', REPO),
+   ('heading', 'Where to start'),
+   ('table', ['Path', 'What it contains'], [
+    ['sites/', 'The current Sites frontend, Worker API, R2 adapter, build scripts and checks. Start here to reproduce the public demo.'],
+    ['app/ and infra/', 'The original React app and prepared AWS CDK deployment. The AWS path is not a verified live deployment.'],
+    ['docs/review.md', 'Reproduced defects, corrections, verification evidence and limits.'],
+    ['SUBMISSION.md', 'Project handoff, team details and deployment status.'],
+    ['submission/', 'The four submission documents in PDF and editable Word formats.'],
+   ]),
+   ('callout', 'Reproduce the Sites build', 'From sites/: npm ci, npm run build, npm test, npm run test:worker. Use npm run preview:sites for a local preview without live provider keys.'),
+   ('small', 'Server configuration', 'API secrets, installed dependencies and generated builds are excluded from the repository. Configure your own provider keys as server environment variables or hosted secrets; never add them to frontend code.'),
+   ('links', [('Open the public prototype', SITE)]),
+  ]},
 }
 
-
-def add_link(paragraph, url):
-    link = OxmlElement('w:hyperlink')
-    link.set(qn('r:id'), paragraph.part.relate_to(url, RELATIONSHIP_TYPE.HYPERLINK, is_external=True))
-    run = OxmlElement('w:r')
-    props = OxmlElement('w:rPr')
-    color = OxmlElement('w:color'); color.set(qn('w:val'), '245C43'); props.append(color)
-    underline = OxmlElement('w:u'); underline.set(qn('w:val'), 'single'); props.append(underline)
-    run.append(props)
-    text = OxmlElement('w:t'); text.text = url; run.append(text)
-    link.append(run); paragraph._p.append(link)
-
-
-def word(title, content):
-    doc = Document()
-    section = doc.sections[0]
-    section.top_margin = section.bottom_margin = Inches(.7)
-    section.left_margin = section.right_margin = Inches(.8)
-    normal = doc.styles['Normal']
-    normal.font.name = 'Calibri'; normal.font.size = Pt(11)
-    normal.paragraph_format.space_after = Pt(7)
-    normal.paragraph_format.line_spacing = 1.12
-    for style in ['Title', 'Heading 1']:
-        doc.styles[style].font.color.rgb = RGBColor.from_string('245C43')
-    doc.core_properties.title = title + ' - Rural AI Companion'
-    doc.core_properties.author = 'Kushaal Matam & Ganesh Preetham Vulise'
-    doc.add_paragraph('RURAL AI COMPANION', 'Subtitle')
-    doc.add_heading(title, 0)
-    for line in TEAM:
-        p = doc.add_paragraph(line); p.paragraph_format.space_after = Pt(2)
-    doc.add_paragraph('')
-    for kind, text in content:
-        if kind == 'heading': doc.add_heading(text, 1)
-        elif kind == 'subtitle': doc.add_paragraph(text, 'Subtitle')
-        elif kind == 'bullet': doc.add_paragraph(text, 'List Bullet')
-        elif kind == 'link': add_link(doc.add_paragraph(), text)
-        else: doc.add_paragraph(text)
-    footer = section.footer.paragraphs[0]
-    footer.text = 'Never_Gonna_Give_You_Up  |  TM-878C547CA32'
-    footer.runs[0].font.size = Pt(9)
-    doc.save(OUTPUT / (title + '.docx'))
+fonts = Path('C:/Windows/Fonts')
+regular = fonts / 'calibri.ttf'
+bold = fonts / 'calibrib.ttf'
+if regular.exists() and bold.exists():
+    pdfmetrics.registerFont(TTFont('Body', str(regular)))
+    pdfmetrics.registerFont(TTFont('BodyBold', str(bold)))
+else:
+    pdfmetrics.registerFontFamily('Helvetica', normal='Helvetica', bold='Helvetica-Bold')
+FONT = 'Body' if regular.exists() else 'Helvetica'
+BOLD = 'BodyBold' if bold.exists() else 'Helvetica-Bold'
+W = A4[0] - 96
 
 
-def pdf(title, content):
-    styles = getSampleStyleSheet()
-    styles.add(ParagraphStyle(name='BodyCustom', fontName='Helvetica', fontSize=10.5, leading=15, spaceAfter=8))
-    styles.add(ParagraphStyle(name='TeamCustom', fontName='Helvetica', fontSize=9, leading=13, spaceAfter=2))
-    styles.add(ParagraphStyle(name='LinkCustom', parent=styles['BodyCustom'], fontSize=9.5, splitLongWords=True))
-    styles['Title'].textColor = colors.HexColor('#245C43')
-    styles['Title'].alignment = TA_LEFT
-    styles['Heading2'].textColor = colors.HexColor('#245C43')
-    story = [Paragraph('RURAL AI COMPANION', styles['Heading3']), Paragraph(escape(title), styles['Title'])]
-    story += [Paragraph(escape(line), styles['TeamCustom']) for line in TEAM]
-    story.append(Spacer(1, 15))
-    for kind, text in content:
-        if kind == 'heading': story.append(Paragraph(escape(text), styles['Heading2']))
-        elif kind == 'link': story.append(Paragraph(f'<link href="{escape(text)}" color="#245C43"><u>{escape(text)}</u></link>', styles['LinkCustom']))
-        elif kind == 'subtitle': story.append(Paragraph(escape(text), styles['Italic'])); story.append(Spacer(1, 9))
-        else: story.append(Paragraph(('&#8226; ' if kind == 'bullet' else '') + escape(text), styles['BodyCustom']))
+def style(name, size=10.5, leading=14, **kw):
+    return ParagraphStyle(name, fontName=FONT, fontSize=size, leading=leading, textColor=colors.HexColor(INK), spaceAfter=7, **kw)
 
-    def footer(canvas, document):
-        canvas.setFont('Helvetica', 8)
-        canvas.setFillColor(colors.HexColor('#65726B'))
-        canvas.drawString(48, 30, 'Never_Gonna_Give_You_Up | TM-878C547CA32')
-        canvas.drawRightString(A4[0] - 48, 30, str(document.page))
 
-    SimpleDocTemplate(str(OUTPUT / (title + '.pdf')), pagesize=A4, rightMargin=48, leftMargin=48, topMargin=42, bottomMargin=48,
-                      title=title + ' - Rural AI Companion', author='Kushaal Matam & Ganesh Preetham Vulise').build(story, onFirstPage=footer, onLaterPages=footer)
+ST = {'body': style('BodyText')}
+ST['small'] = ParagraphStyle('Small', parent=ST['body'], fontSize=9.2, leading=12, textColor=colors.HexColor(MUTED), spaceAfter=7)
+ST['heading'] = ParagraphStyle('Section', parent=ST['body'], fontName=BOLD, fontSize=12.5, leading=16, spaceBefore=8, spaceAfter=6, keepWithNext=True)
+ST['cell'] = ParagraphStyle('Cell', parent=ST['body'], fontSize=10, leading=13, spaceAfter=0)
+ST['cellbold'] = ParagraphStyle('CellBold', parent=ST['cell'], fontName=BOLD)
+ST['label'] = ParagraphStyle('Label', parent=ST['small'], fontName=BOLD, fontSize=8.5, textColor=colors.HexColor(GREEN), charSpace=1)
+ST['title'] = ParagraphStyle('Hero', parent=ST['body'], fontName=BOLD, fontSize=29, leading=31, spaceAfter=9)
+
+
+def para(text, kind='body'):
+    return Paragraph(escape(text).replace('\n', '<br/>'), ST[kind])
+
+
+def table(headers, rows):
+    cells = [[para(t, 'cellbold') for t in headers]]
+    cells += [[para(str(t), 'cellbold' if i == 0 else 'cell') for i, t in enumerate(row)] for row in rows]
+    t = Table(cells, colWidths=[W * .28, W * .72], hAlign='LEFT', repeatRows=1)
+    t.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor(PALE)),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 10), ('RIGHTPADDING', (0, 0), (-1, -1), 10),
+        ('TOPPADDING', (0, 0), (-1, -1), 8), ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+        ('LINEBELOW', (0, 0), (-1, 0), .6, colors.HexColor('#C6D5CC')),
+        ('LINEBELOW', (0, 1), (-1, -1), .4, colors.HexColor('#DDE5DF')),
+    ]))
+    return t
+
+
+class Architecture(Flowable):
+    def __init__(self):
+        Flowable.__init__(self); self.width = W; self.height = 126
+
+    def draw(self):
+        c = self.canv
+        boxes = [(0, 74, W, 43, 'React interface', 'Browser records | Open-Meteo weather | bundled OSM facilities and map display'),
+                 (0, 11, 145, 45, 'Sites Worker API', 'Validation and request limits'),
+                 (162, 11, W - 162, 45, 'Server-side services', 'Gemini | data.gov.in | R2 saved reports')]
+        c.setStrokeColor(colors.HexColor('#B7CFC0')); c.setLineWidth(.8)
+        c.line(72, 74, 72, 56); c.line(145, 33, 162, 33)
+        for x, y, w, h, title, sub in boxes:
+            c.setFillColor(colors.HexColor(PALE)); c.roundRect(x, y, w, h, 7, stroke=0, fill=1)
+            c.setFillColor(colors.HexColor(GREEN)); c.setFont(BOLD, 11); c.drawString(x + 12, y + h - 17, title)
+            c.setFillColor(colors.HexColor(MUTED)); c.setFont(FONT, 8.5); c.drawString(x + 12, y + 11, sub)
+
+
+def pdf(name, data):
+    story = [para(data['label'], 'label'), para(data['title'], 'title'), para(data['subtitle'], 'small')]
+    meta = Table([[para(TEAM, 'cellbold'), para('TEAM ID  ' + TEAM_ID, 'small')],
+                  [para(MEMBERS, 'small'), para('30 NOVEMBER 2026', 'small')]], colWidths=[W * .65, W * .35])
+    meta.setStyle(TableStyle([('LEFTPADDING', (0, 0), (-1, -1), 0), ('VALIGN', (0, 0), (-1, -1), 'TOP'), ('BOTTOMPADDING', (0, -1), (-1, -1), 9), ('LINEBELOW', (0, -1), (-1, -1), .6, colors.HexColor('#CEDBD2'))]))
+    story.extend([meta, Spacer(1, 9)])
+    for block in data['blocks']:
+        kind, *args = block
+        if kind == 'page': story.append(PageBreak())
+        elif kind == 'eyebrow': story.extend([para(args[0], 'label'), Spacer(1, 9)])
+        elif kind == 'heading': story.append(para(args[0], 'heading'))
+        elif kind == 'section': story.extend([para(args[0], 'heading'), para(args[1])])
+        elif kind == 'small': story.append(para(args[0] + ' - ' + args[1], 'small'))
+        elif kind == 'table': story.extend([table(args[0], args[1]), Spacer(1, 6)])
+        elif kind == 'architecture': story.append(Architecture())
+        elif kind == 'callout':
+            t = Table([[para(args[0], 'cellbold')], [para(args[1], 'cell')]], colWidths=[W])
+            t.setStyle(TableStyle([('BACKGROUND', (0, 0), (-1, -1), colors.HexColor(PALE)), ('BOX', (0, 0), (-1, -1), .4, colors.HexColor('#D7E3DA')), ('LEFTPADDING', (0, 0), (-1, -1), 12), ('RIGHTPADDING', (0, 0), (-1, -1), 12), ('TOPPADDING', (0, 0), (-1, 0), 9), ('BOTTOMPADDING', (0, -1), (-1, -1), 10)]))
+            story.extend([t, Spacer(1, 8)])
+        elif kind in ('links', 'linkcard'):
+            links = args[0] if kind == 'links' else [(args[0], args[1])]
+            for label, url in links:
+                story.append(Paragraph(f'<font color="{GREEN}">{escape(label)}</font><br/><link href="{escape(url)}" color="{GREEN}"><u>{escape(url)}</u></link>', ST['small' if kind == 'links' else 'body']))
+            story.append(Spacer(1, 5))
+
+    def page(c, doc):
+        c.setFillColor(colors.HexColor(GREEN)); c.rect(0, A4[1] - 7, A4[0], 7, fill=1, stroke=0)
+        c.setStrokeColor(colors.HexColor('#D7E3DA')); c.line(48, 40, A4[0] - 48, 40)
+        c.setFillColor(colors.HexColor(MUTED)); c.setFont(FONT, 8)
+        c.drawString(48, 27, f'Rural AI Companion  /  {name}')
+        c.drawRightString(A4[0] - 48, 27, f'{TEAM_ID}  |  {doc.page}')
+
+    SimpleDocTemplate(str(ROOT / (name + '.pdf')), pagesize=A4, leftMargin=48, rightMargin=48, topMargin=37, bottomMargin=54,
+                      title=name + ' - Rural AI Companion', author=MEMBERS).build(story, onFirstPage=page, onLaterPages=page)
+
+
+def word_link(p, label, url):
+    p.add_run(label + '\n').bold = True
+    link = OxmlElement('w:hyperlink'); link.set(qn('r:id'), p.part.relate_to(url, RELATIONSHIP_TYPE.HYPERLINK, is_external=True))
+    run = OxmlElement('w:r'); props = OxmlElement('w:rPr'); color = OxmlElement('w:color'); color.set(qn('w:val'), '245C43'); props.append(color); run.append(props)
+    text = OxmlElement('w:t'); text.text = url; run.append(text); link.append(run); p._p.append(link)
+
+
+def word(name, data):
+    doc = Document(); sec = doc.sections[0]
+    sec.page_width, sec.page_height = Inches(8.27), Inches(11.69)
+    sec.top_margin, sec.bottom_margin = Inches(.55), Inches(.65)
+    sec.left_margin = sec.right_margin = Inches(.67)
+    normal = doc.styles['Normal']; normal.font.name = 'Calibri'; normal.font.size = Pt(10.5)
+    normal.paragraph_format.space_after = Pt(6); normal.paragraph_format.line_spacing = 1.06
+    for n in ['Title', 'Heading 1', 'Heading 2']:
+        doc.styles[n].font.name = 'Calibri'; doc.styles[n].font.color.rgb = RGBColor.from_string('245C43')
+        doc.styles[n].paragraph_format.keep_with_next = True
+    doc.styles['Title'].font.size = Pt(28)
+    doc.styles['Heading 1'].font.size = Pt(12)
+    doc.styles['Heading 1'].paragraph_format.space_before = Pt(9)
+    doc.styles['Heading 1'].paragraph_format.space_after = Pt(4)
+    doc.add_paragraph(data['label'], 'Subtitle')
+    doc.add_paragraph(data['title'], 'Title')
+    doc.add_paragraph(data['subtitle'])
+    p = doc.add_paragraph(); p.add_run(TEAM + '  |  ' + TEAM_ID).bold = True
+    doc.add_paragraph(MEMBERS)
+    for block in data['blocks']:
+        kind, *args = block
+        if kind == 'page': doc.add_page_break()
+        elif kind in ['heading', 'eyebrow']: doc.add_heading(args[0], 1)
+        elif kind in ['section', 'small', 'callout']:
+            doc.add_heading(args[0], 1); doc.add_paragraph(args[1])
+        elif kind in ['table', 'architecture']:
+            headers, rows = args if kind == 'table' else (['Layer', 'Responsibility'], [['React interface', 'Three languages, phone navigation, device-local records'], ['Sites Worker API', 'Validation, request limits and server-only provider access'], ['Services and storage', 'Gemini; data.gov.in; R2 saved reports']])
+            t = doc.add_table(rows=1, cols=2); t.style = 'Light Shading Accent 1'
+            for i, text in enumerate(headers): t.rows[0].cells[i].text = text
+            for cell in t.rows[0].cells:
+                shade = OxmlElement('w:shd'); shade.set(qn('w:fill'), 'EEF4F0'); cell._tc.get_or_add_tcPr().append(shade)
+                for paragraph in cell.paragraphs:
+                    for run in paragraph.runs:
+                        run.font.color.rgb = RGBColor.from_string('245C43'); run.bold = True
+            for row in rows:
+                cells = t.add_row().cells
+                for i, text in enumerate(row): cells[i].text = text
+                trpr = t.rows[-1]._tr.get_or_add_trPr(); trpr.append(OxmlElement('w:cantSplit'))
+            doc.add_paragraph('')
+        elif kind in ['links', 'linkcard']:
+            for label, url in (args[0] if kind == 'links' else [(args[0], args[1])]): word_link(doc.add_paragraph(), label, url)
+    doc.core_properties.title = name + ' - Rural AI Companion'; doc.core_properties.author = MEMBERS
+    foot = sec.footer.paragraphs[0]; foot.text = f'Rural AI Companion | {TEAM_ID}'
+    foot.runs[0].font.size = Pt(8)
+    doc.save(ROOT / (name + '.docx'))
 
 
 if __name__ == '__main__':
-    for title, content in DOCUMENTS.items():
-        word(title, content)
-        pdf(title, content)
-    print('Generated four Word documents and four PDFs with clickable links.')
+    for name, data in CONTENT.items():
+        pdf(name, data); word(name, data)
+    print('Generated four redesigned PDFs and editable Word documents.')
